@@ -1,0 +1,20 @@
+{
+  "name": "jjj-scan-bridge",
+  "productName": "JJJ Scan Bridge",
+  "version": "0.2.0",
+  "description": "JJJ Scan Bridge: a small program on the scanner PC. It lets JJJ ERP start a scan and get the pages.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "bin": { "scan-bridge": "bin/scan-bridge.mjs" },
+  "scripts": {
+    "start": "node bin/scan-bridge.mjs",
+    "setup": "node setup/setup.mjs",
+    "devices": "node bin/scan-bridge.mjs devices",
+    "test": "node scripts/test.mjs",
+    "test:installed": "node test/installed.e2e.mjs",
+    "zip": "node -e \"const v=require('./package.json').version;require('child_process').execFileSync('git',['archive','--format=zip','--prefix=jjj-scan-bridge-'+v+'/','-o','jjj-scan-bridge-'+v+'.zip','HEAD'],{stdio:'inherit'});console.log('jjj-scan-bridge-'+v+'.zip')\""
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {}
+}

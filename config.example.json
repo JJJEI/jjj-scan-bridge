@@ -1,0 +1,28 @@
+{
+  "port": 47826,
+  "origins": ["https://jjj-automations.base44.app"],
+  "driver": "naps2",
+  "sources": ["feeder", "duplex", "glass"],
+  "keepMinutes": 10,
+  "maxPages": 50,
+  "scanTimeoutSeconds": 300,
+  "naps2": {
+    "command": "C:\\Program Files\\NAPS2\\NAPS2.Console.exe",
+    "driver": "wia",
+    "device": "",
+    "dpi": 300,
+    "output": "page.jpg",
+    "sources": {
+      "feeder": "feeder",
+      "duplex": "duplex",
+      "glass": "glass"
+    },
+    "extraArgs": []
+  },
+  "paper": {
+    "enabled": true,
+    "timeoutSeconds": 5
+  },
+  "logFile": "",
+  "logMaxBytes": 1000000
+}
