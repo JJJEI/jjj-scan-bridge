@@ -4,8 +4,9 @@
 //
 // Protocol 1 (the web side is src/lib/scanner.js):
 //   GET    /v1/status                 → { ok, name, version, protocol, driver, devices, default_device, sources, colors, paper, busy, jobs }
-//   POST   /v1/scans  { device, source, color }  → 201 { ok, id, state: "scanning" }   (409 while another scan runs)
-//   GET    /v1/scans/:id              → { ok, id, state: scanning | done | failed | cancelled, pages: [{ n, name, type, size }], code, error }
+//   POST   /v1/scans  { device, source, color, wait }  → 201 { ok, id, state: "scanning" | "waiting" }   (409 while another scan runs)
+//          wait: true (Auto Scan, feature "wait"): the bridge waits for paper in the feeder, then scans the whole stack
+//   GET    /v1/scans/:id              → { ok, id, state: waiting | scanning | done | failed | cancelled, pages: [{ n, name, type, size }], code, error }
 //   GET    /v1/scans/:id/pages/:n     → the bytes of page n
 //   DELETE /v1/scans/:id              → stops the scan when it runs, and deletes its pages
 // An error is { ok: false, code, error } with a sentence a person can read.
@@ -17,14 +18,16 @@
 //   - it listens on 127.0.0.1 only: no other computer reaches it;
 //   - every request must come from a web page of `origins` (the Origin header), so no other website can scan or read;
 //   - the Host header must be this PC's own address (stops DNS rebinding);
-//   - pages live in a temporary folder and are deleted at pickup, or after `keepMinutes`.
+//   - pages live in a temporary folder and are deleted at pickup, or after `keepMinutes`;
+//   - a copy on this PC is made only when the admin turned `backup` on (setup program, Settings).
 import http from "node:http";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { BridgeError } from "./errors.mjs";
-import { COLORS, PROTOCOL, SOURCES, VERSION } from "./config.mjs";
+import { COLORS, FEATURES, PROTOCOL, SOURCES, VERSION } from "./config.mjs";
+import { prune, savePages } from "./backup.mjs";
 import { naps2Driver } from "./naps2.mjs";
 import { simulatedDriver } from "./simulated.mjs";
 import { stamp } from "./log.mjs";
@@ -32,6 +35,13 @@ import { statusPage } from "./page.mjs";
 
 export const NAME = "JJJ Scan Bridge";
 const TYPES = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".pdf": "application/pdf", ".tif": "image/tiff", ".tiff": "image/tiff", ".bmp": "image/bmp" };
+const LIVE = new Set(["waiting", "scanning"]); // a job in these states holds the scanner
+const sleep = (ms, signal) => new Promise((resolve, reject) => {
+  if (signal?.aborted) return reject(new BridgeError("cancelled", "The scan was cancelled."));
+  const t = setTimeout(() => { signal?.removeEventListener("abort", stop); resolve(); }, ms);
+  const stop = () => { clearTimeout(t); reject(new BridgeError("cancelled", "The scan was cancelled.")); };
+  signal?.addEventListener("abort", stop, { once: true });
+});
 const byName = (a, b) => a.localeCompare(b, "en", { numeric: true, sensitivity: "base" }); // page.2 before page.10
 
 // The status page: no script, no frame, nothing from another address.
@@ -71,16 +81,16 @@ export function createBridge({ config, driver = driverOf(config), log = () => {}
   const origins = new Set(config.origins);
   const hosts = () => new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
   const view = (j) => ({ ok: true, id: j.id, state: j.state, pages: j.pages.map(({ n, name, type, size }) => ({ n, name, type, size })), code: j.code || "", error: j.error || "" });
-  const running = () => [...jobs.values()].some((j) => j.state === "scanning");
+  const running = () => [...jobs.values()].some((j) => LIVE.has(j.state));
 
   const drop = async (job) => {
     jobs.delete(job.id);
-    if (job.state === "scanning") { job.state = "cancelled"; job.abort.abort(); }
+    if (LIVE.has(job.state)) { job.state = "cancelled"; job.abort.abort(); }
     await job.settled?.catch(() => {});
     await rm(job.dir, { recursive: true, force: true }).catch(() => {});
   };
   /** Deletes the scans the web app did not get in `keepMinutes`. */
-  const sweep = async () => { for (const j of [...jobs.values()]) if (j.state !== "scanning" && now() - j.at > config.keepMinutes * 60000) { log(`scan ${j.id.slice(0, 8)}: not picked up, pages deleted`); await drop(j); } };
+  const sweep = async () => { for (const j of [...jobs.values()]) if (!LIVE.has(j.state) && now() - j.at > config.keepMinutes * 60000) { log(`scan ${j.id.slice(0, 8)}: not picked up, pages deleted`); await drop(j); } };
 
   // The list of scanners is kept for 10 seconds: the window of the web app asks for the status, then starts the scan.
   let listed = { at: -Infinity, names: [] };
@@ -89,7 +99,53 @@ export function createBridge({ config, driver = driverOf(config), log = () => {}
   const status = async () => {
     const devices = await devicesNow();
     const first = devices[0] || "";
-    return { ok: true, name: NAME, version: VERSION, protocol: PROTOCOL, driver: driver.name, devices, default_device: first, sources: offered, colors: COLORS, paper: first ? await driver.paper(first) : "unknown", busy: running(), jobs: jobs.size };
+    return { ok: true, name: NAME, version: VERSION, protocol: PROTOCOL, driver: driver.name, devices, default_device: first, sources: offered, colors: COLORS, paper: first ? await driver.paper(first) : "unknown", busy: running(), jobs: jobs.size, features: FEATURES, wait_minutes: config.wait.minutes };
+  };
+
+  /** The local copy of one scan, when the admin turned it on. Never fails the scan. */
+  let prunedAt = -Infinity;
+  const backup = async (job) => {
+    const b = config.backup;
+    if (!b?.enabled) return;
+    try {
+      await savePages({ folder: b.folder, dir: job.dir, pages: job.pages, id: job.id, at: new Date(now()) });
+      log(`scan ${job.id.slice(0, 8)}: copy saved on this PC`);
+      if (now() - prunedAt > 3600000) { prunedAt = now(); const n = await prune({ folder: b.folder, keepDays: b.keepDays, now: new Date(now()) }); if (n) log(`backup: ${n} day folder(s) older than ${b.keepDays} days deleted`); }
+    } catch (e) { log(`error: backup: the copy of scan ${job.id.slice(0, 8)} was not saved (${e?.code || e?.message || e})`); }
+  };
+
+  /**
+   * Auto Scan: waits until the feeder has paper, then scans. A scanner whose sensor says "unknown" gets a scan try
+   * every few seconds; a try without pages (or with an error, as an empty feeder can give) keeps the wait on.
+   * Resolves when the pages are in the folder; throws wait_timeout when no paper came in `wait.minutes`.
+   */
+  const waitAndScan = async (job, note, scanOnce, device) => {
+    const w = config.wait, until = now() + w.minutes * 60000;
+    let lastTry = -Infinity, lastError = "";
+    for (;;) {
+      if (job.state !== "waiting") return;
+      if (now() > until) throw new BridgeError("wait_timeout", `No paper came in ${w.minutes} minute(s). Auto Scan stopped. Select Auto Scan to wait again.`, 408);
+      const paper = await driver.paper(device).catch(() => "unknown");
+      if (job.state !== "waiting") return;
+      if (paper === "ready") {
+        await sleep(w.settleMs, job.abort.signal);
+        job.state = note.state = "scanning";
+        log(`scan ${job.id.slice(0, 8)}: paper in the feeder, scanning`);
+        return scanOnce();
+      }
+      if (paper === "unknown" && now() - lastTry >= w.tryEverySeconds * 1000) {
+        lastTry = now();
+        try { await scanOnce(); } catch (e) {
+          if (e?.code === "cancelled") throw e;
+          const text = e instanceof BridgeError ? e.message : String(e?.message || e);
+          if (text !== lastError) log(`scan ${job.id.slice(0, 8)}: still waiting for paper (${text.slice(0, 160)})`);
+          lastError = text;
+        }
+        if (job.state !== "waiting") return;
+        if ((await pagesOf(job.dir)).length) { job.state = note.state = "scanning"; return; }
+      }
+      await sleep(w.checkMs, job.abort.signal);
+    }
   };
 
   const start = async (body) => {
@@ -103,23 +159,26 @@ export function createBridge({ config, driver = driverOf(config), log = () => {}
     const device = String(body.device || devices[0]);
     if (!devices.includes(device)) throw new BridgeError("no_scanner", `The scanner "${device.slice(0, 80)}" is not connected to this PC. Select a scanner from the list.`, 404);
     if (running()) throw new BridgeError("busy", "The scanner is busy with another scan. Wait until it is done, then scan again.", 409);
-    const job = { id: randomUUID(), state: "scanning", dir: await mkdtemp(join(tmp, "jjj-scan-")), pages: [], code: "", error: "", at: now(), abort: new AbortController() };
+    const wait = body.wait === true;
+    const job = { id: randomUUID(), state: wait ? "waiting" : "scanning", dir: await mkdtemp(join(tmp, "jjj-scan-")), pages: [], code: "", error: "", at: now(), abort: new AbortController() };
     jobs.set(job.id, job);
-    const note = { at: stamp(new Date(now())), device, source, color, pages: 0, state: "scanning", error: "" };
+    const note = { at: stamp(new Date(now())), device, source, color, pages: 0, state: job.state, auto: wait, error: "" };
     history.unshift(note);
     if (history.length > 10) history.pop();
-    log(`scan ${job.id.slice(0, 8)}: started (${device}, ${source}, ${color})`);
+    log(`scan ${job.id.slice(0, 8)}: ${wait ? "Auto Scan, waiting for paper" : "started"} (${device}, ${source}, ${color})`);
+    const scanOnce = () => driver.scan({ device, source, color, dir: job.dir, signal: job.abort.signal });
     job.settled = (async () => {
       try {
-        await driver.scan({ device, source, color, dir: job.dir, signal: job.abort.signal });
+        if (wait) await waitAndScan(job, note, scanOnce, device); else await scanOnce();
         if (job.state !== "scanning") return; // cancelled meanwhile
         const pages = await pagesOf(job.dir);
         if (!pages.length) throw new BridgeError("no_pages", source === "glass" ? "The scanner gave no page. Put the page on the glass, then scan again." : offered.includes("glass") ? "The scanner gave no pages. Put the paper in the feeder, or select Flatbed, then scan again." : "The scanner gave no pages. Put the paper in the feeder, then scan again.");
         if (pages.length > config.maxPages) throw new BridgeError("too_many_pages", `The scan has ${pages.length} pages. One scan takes ${config.maxPages} pages at most. Scan a smaller stack.`);
         job.pages = pages; job.state = "done";
         log(`scan ${job.id.slice(0, 8)}: done, ${pages.length} page(s)`);
+        await backup(job);
       } catch (e) {
-        if (job.state !== "scanning") return;
+        if (!LIVE.has(job.state)) return;
         job.state = e.code === "cancelled" ? "cancelled" : "failed";
         job.code = e.code || "scan_failed";
         job.error = e instanceof BridgeError ? e.message : "The scan failed. Check the scanner, then scan again.";
@@ -140,7 +199,7 @@ export function createBridge({ config, driver = driverOf(config), log = () => {}
     catch (e) { devicesError = e instanceof BridgeError ? e.message : "The bridge could not ask for the scanners. Look at the log lines below."; }
     let check = { ok: true, text: "" };
     try { check = (await driver.check?.()) || check; } catch { /* the page still shows */ }
-    return { name: NAME, version: VERSION, port, driver: driver.name, check, devices, devicesError, paper, sources: offered, origins: [...origins], startedAt: stamp(new Date(startedAt)), busy: running(), scans: history.map((h) => ({ ...h })), lines: (journal?.lines() || []).slice(-60), logFile: journal?.file || "", logProblem: journal?.problem() || "", configFile: info.configFile || "", refresh: 15 };
+    return { name: NAME, version: VERSION, port, driver: driver.name, check, backup: config.backup, waitMinutes: config.wait.minutes, devices, devicesError, paper, sources: offered, origins: [...origins], startedAt: stamp(new Date(startedAt)), busy: running(), scans: history.map((h) => ({ ...h })), lines: (journal?.lines() || []).slice(-60), logFile: journal?.file || "", logProblem: journal?.problem() || "", configFile: info.configFile || "", refresh: 15 };
   };
 
   const readBody = (req) => new Promise((resolve, reject) => {

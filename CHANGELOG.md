@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0 — 2026-12-11
+
+From the feedback after the second test.
+
+- **Auto Scan.** `POST /v1/scans` takes `wait: true`. The scan then waits (state `waiting`) until the feeder sensor says that paper is in, and scans the whole stack. A scanner whose sensor says nothing gets a scan try every 5 seconds; a try without a page keeps the wait on. `DELETE` ends the wait. No paper in `wait.minutes` (30) ends it with `wait_timeout`. A scan without `wait` is the Manual Scan of before.
+- **`features`** in `GET /v1/status`: `wait` and `backup`. The web app offers Auto Scan only when the bridge lists `wait`. The protocol number stays 1.
+- **Page size.** The settings `naps2.pageSize` (`--pagesize`) and `naps2.profile` (a NAPS2 profile, for example with Auto-crop, instead of `--noprofile`). Both are empty by default: the scan is the same as before until the admin sets them.
+- **No winget.** `setup.cmd` offers a portable Node.js from nodejs.org (`setup/get-node.ps1`), and **Check or install dependencies** offers a portable NAPS2 from the NAPS2 releases on GitHub. Each download is checked with its SHA-256, and each program runs once before the setup says that it is ready. They go to `deps\` in the folder of the bridge. No administrator rights.
+- **A copy of the scans on this PC** (`backup`, off at install). When on, each scan is copied to `<folder>\<YYYY-MM-DD>\`, and day folders older than `backup.keepDays` (30) are deleted.
+- **Settings in the setup program** (menu 7, `setup.cmd settings`): the copy of the scans, the page size, the NAPS2 profile and the Auto Scan wait. A bridge that is on starts again with them.
+- The status page shows Auto Scan, the copy of the scans, and a scan that waits for paper.
+- The simulated scanner can show Auto Scan: `simulated.paperEveryMs`.
+
 ## 0.2.0 — 2026-12-09
 
 From the feedback after the first test.

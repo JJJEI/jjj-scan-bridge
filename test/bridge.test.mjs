@@ -10,6 +10,8 @@ import { BridgeError } from "../core/errors.mjs";
 import { createLog } from "../core/log.mjs";
 import { esc } from "../core/page.mjs";
 import { createBridge, direct } from "../core/server.mjs";
+import { simulatedDriver } from "../core/simulated.mjs";
+import { dayOf, prune } from "../core/backup.mjs";
 
 const ORIGIN = "https://jjj-automations.base44.app";
 /** A bridge on a free port with its own temporary folder. */
@@ -23,7 +25,7 @@ async function bridgeFor(t, over = {}, extra = {}) {
   const base = `http://127.0.0.1:${port}`;
   const call = async (path, init = {}) => { const r = await fetch(base + path, { ...init, headers: { Origin: ORIGIN, ...(init.headers || {}) } }); return { r, body: /json/.test(r.headers.get("content-type") || "") ? await r.json() : await r.arrayBuffer() }; };
   const post = (body) => call("/v1/scans", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const done = async (id) => { for (let i = 0; i < 200; i++) { const { body } = await call(`/v1/scans/${id}`); if (body.state !== "scanning") return body; await new Promise((s) => setTimeout(s, 10)); } throw new Error("the scan did not end"); };
+  const done = async (id) => { for (let i = 0; i < 400; i++) { const { body } = await call(`/v1/scans/${id}`); if (body.state !== "scanning" && body.state !== "waiting") return body; await new Promise((s) => setTimeout(s, 10)); } throw new Error("the scan did not end"); };
   return { bridge, base, port, call, post, done, tmp, lines, config };
 }
 
@@ -203,6 +205,8 @@ test("status: the scanner by name, the sources, the paper, protocol 1", async (t
   assert.equal(body.paper, "ready");
   assert.equal(body.busy, false);
   assert.equal(body.jobs, 0);
+  assert.deepEqual(body.features, ["wait", "backup"], "the web app offers Auto Scan only when the bridge can wait");
+  assert.equal(body.wait_minutes, 30);
 });
 
 test("a scan: start, wait, get each page, delete — the folder is gone", async (t) => {
@@ -336,4 +340,124 @@ test("the command line: --sources names the paper sources; a wrong word stops th
   });
   const status = await (await fetch(`${base}/v1/status`, { headers: { Origin: ORIGIN } })).json();
   assert.deepEqual(status.sources, ["feeder", "duplex"]);
+});
+
+// ---- Auto Scan (wait: true) ----
+/** A simulated scanner whose feeder sensor the test sets: paper.now = "empty" | "ready" | "unknown". */
+function feederDriver(config, paper, extra = {}) {
+  const sim = simulatedDriver(config);
+  return { ...sim, scans: 0, async paper() { return paper.now; }, async scan(a) { this.scans += 1; if (extra.scan) return extra.scan.call(this, a, sim); return sim.scan(a); } };
+}
+const waitConfig = { wait: { minutes: 1, checkMs: 100, settleMs: 0, tryEverySeconds: 1 } };
+const until = async (fn, ms = 4000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return; await new Promise((r) => setTimeout(r, 20)); } throw new Error("the state did not come"); };
+
+test("Auto Scan: the scan waits for paper, then scans the whole stack", async (t) => {
+  const paper = { now: "empty" };
+  const config = loadConfig({ over: { port: 0, driver: "simulated", simulated: { delayMs: 5, pages: { feeder: 3 } }, ...waitConfig } });
+  const driver = feederDriver(config, paper);
+  const { post, call, done } = await bridgeFor(t, { ...waitConfig, simulated: { delayMs: 5, pages: { feeder: 3 } } }, { driver });
+  const { r, body } = await post({ source: "feeder", wait: true });
+  assert.equal(r.status, 201);
+  assert.equal(body.state, "waiting");
+  await new Promise((s) => setTimeout(s, 350));
+  assert.equal((await call(`/v1/scans/${body.id}`)).body.state, "waiting", "no paper: it still waits");
+  assert.equal(driver.scans, 0, "an empty feeder is not scanned");
+  assert.equal((await call("/v1/status")).body.busy, true, "a wait holds the scanner");
+  assert.equal((await post({})).r.status, 409, "no other scan while Auto Scan waits");
+  paper.now = "ready";
+  const job = await done(body.id);
+  assert.equal(job.state, "done");
+  assert.equal(job.pages.length, 3);
+  assert.equal(driver.scans, 1);
+});
+
+test("Auto Scan: Stop (DELETE) ends the wait; the scanner is free again", async (t) => {
+  const paper = { now: "empty" };
+  const { post, call, tmp, bridge } = await bridgeFor(t, waitConfig, { driver: feederDriver(loadConfig({ over: { driver: "simulated" } }), paper) });
+  const { body } = await post({ wait: true });
+  assert.equal((await call(`/v1/scans/${body.id}`, { method: "DELETE" })).r.status, 200);
+  assert.equal((await call("/v1/status")).body.busy, false);
+  assert.equal(readdirSync(tmp).length, 0);
+  assert.equal(bridge.history[0].state, "cancelled");
+});
+
+test("Auto Scan: no paper in wait.minutes ends the wait with wait_timeout", async (t) => {
+  const paper = { now: "empty" };
+  const { post, done } = await bridgeFor(t, { wait: { ...waitConfig.wait, minutes: 0.005 } }, { driver: feederDriver(loadConfig({ over: { driver: "simulated" } }), paper) });
+  const job = await done((await post({ wait: true })).body.id);
+  assert.equal(job.state, "failed");
+  assert.equal(job.code, "wait_timeout");
+  assert.match(job.error, /No paper came/);
+});
+
+test("Auto Scan: a scanner without a feeder sensor gets a scan try; a try with no page keeps the wait on", async (t) => {
+  const paper = { now: "unknown" };
+  let fed = false;
+  const config = loadConfig({ over: { driver: "simulated", simulated: { delayMs: 1, pages: { feeder: 2 } } } });
+  const driver = feederDriver(config, paper, { async scan(a, sim) { if (!fed) throw new BridgeError("scan_failed", "The scanner did not scan. NAPS2 said: no pages in the feeder", 502); return sim.scan(a); } });
+  const { post, call, done, lines } = await bridgeFor(t, waitConfig, { driver });
+  const { body } = await post({ wait: true });
+  await until(() => driver.scans >= 1);
+  assert.equal((await call(`/v1/scans/${body.id}`)).body.state, "waiting", "a failed try is not the end of Auto Scan");
+  fed = true;
+  const job = await done(body.id);
+  assert.equal(job.state, "done");
+  assert.equal(job.pages.length, 2);
+  assert.equal(lines.filter((l) => l.includes("still waiting for paper")).length, 1, "the same reason is one log line, not one line for each try");
+});
+
+test("Auto Scan: a scan without wait is the Manual Scan of before", async (t) => {
+  const { post } = await bridgeFor(t, { simulated: { delayMs: 5, paper: "empty", pages: { feeder: 1 } } });
+  assert.equal((await post({ wait: false })).body.state, "scanning");
+  assert.equal((await post({ wait: "yes" })).r.status, 409, "only wait: true waits; the scan before still runs");
+});
+
+// ---- the local copy of the scans ----
+test("backup off (the default): no copy is made", async (t) => {
+  const { post, done, config } = await bridgeFor(t);
+  assert.deepEqual(config.backup, { enabled: false, folder: "", keepDays: 30 });
+  assert.equal((await done((await post({})).body.id)).state, "done");
+});
+
+test("backup on: each page is copied to <folder>/<day>/, and the copy stays after the pickup", async (t) => {
+  const folder = mkdtempSync(join(os.tmpdir(), "bridge-backup-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const { post, done, call, lines } = await bridgeFor(t, { backup: { enabled: true, folder, keepDays: 30 } });
+  const id = (await post({ source: "feeder" })).body.id;
+  assert.equal((await done(id)).state, "done");
+  await call(`/v1/scans/${id}`, { method: "DELETE" });
+  const day = readdirSync(folder);
+  assert.deepEqual(day, [dayOf(new Date())]);
+  const files = readdirSync(join(folder, day[0])).sort();
+  assert.equal(files.length, 2);
+  assert.match(files[0], new RegExp(`^\\d{6}-${id.slice(0, 8)}-page-1\\.jpg$`));
+  assert.ok(lines.some((l) => l.includes("copy saved on this PC")));
+});
+
+test("backup: old day folders are deleted; other files and folders are never touched", async () => {
+  const folder = mkdtempSync(join(os.tmpdir(), "bridge-backup-"));
+  for (const d of ["2026-01-01", "2026-02-28", "2026-03-01", "my notes"]) mkdirSync(join(folder, d));
+  writeFileSync(join(folder, "2026-01-02"), "a file with a date name");
+  const n = await prune({ folder, keepDays: 30, now: new Date(2026, 2, 31) });
+  assert.equal(n, 2);
+  assert.deepEqual(readdirSync(folder).sort(), ["2026-01-02", "2026-03-01", "my notes"], "30 days back is kept; 31 days back is deleted");
+  rmSync(folder, { recursive: true, force: true });
+});
+
+test("backup: a copy that fails is a log line; the scan is still done", async (t) => {
+  const dir = mkdtempSync(join(os.tmpdir(), "bridge-backup-"));
+  const file = join(dir, "a-file");
+  writeFileSync(file, "x"); // a file where the folder must be: the copy cannot be made
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const { post, done, lines } = await bridgeFor(t, { backup: { enabled: true, folder: file, keepDays: 30 } });
+  assert.equal((await done((await post({})).body.id)).state, "done");
+  assert.ok(lines.some((l) => /error: backup/.test(l)));
+});
+
+test("backup settings: a folder is necessary when it is on; keepDays is a whole number", () => {
+  assert.throws(() => loadConfig({ over: { backup: { enabled: true, folder: "" } } }), /backup.folder must be a full folder path/);
+  assert.throws(() => loadConfig({ over: { backup: { enabled: true, folder: "scans" } } }), /full folder path/);
+  assert.throws(() => loadConfig({ over: { backup: { keepDays: 0 } } }), /keepDays/);
+  assert.equal(loadConfig({ over: { backup: { enabled: true, folder: "C:\\Scans" } } }).backup.enabled, true);
+  assert.throws(() => loadConfig({ over: { wait: { minutes: 0 } } }), /wait.minutes/);
 });

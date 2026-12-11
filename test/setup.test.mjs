@@ -11,10 +11,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { VERSION } from "../core/config.mjs";
 import {
-  APP, FILES, RUN_KEY, SOURCE, SetupError, WINGET, autostart, context, dependencies, findNaps2, health, install,
-  installedVersion, listScanners, logLines, pathsOf, readSettings, setAutostart, settings, start, startCommand,
-  status, stop, uninstall, wingetInstall, writeSettings,
+  APP, FILES, NAPS2_RELEASE, NODE_SCRIPT, RUN_KEY, SOURCE, SetupError, autostart, context, dependencies, findFile, findNaps2,
+  health, inside, install, installNaps2, installedVersion, listScanners, logLines, pathsOf, pickNaps2, readSettings,
+  setAutostart, settings, start, startCommand, status, stop, uninstall, writeSettings,
 } from "../setup/lib.mjs";
+import { createHash } from "node:crypto";
 
 const SETUP = fileURLToPath(new URL("../setup/setup.mjs", import.meta.url));
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -63,7 +64,13 @@ test("the package: one version, every file of an install is there, the Windows f
   }
   const cmd = readFileSync(join(ROOT, "setup.cmd"), "utf8");
   assert.match(cmd, /%~dp0setup\\setup\.mjs/);
-  assert.ok(cmd.includes(WINGET.node), "setup.cmd installs the same Node.js package that lib.mjs names");
+  assert.equal(/winget/i.test(cmd.replace(/^rem .*$/gm, "")), false, "setup.cmd uses no winget");
+  assert.ok(cmd.includes('-File "%~dp0setup\\get-node.ps1" -Dest "%DEPS%"'), "setup.cmd gets the portable Node.js with the script of lib.mjs");
+  assert.ok(existsSync(NODE_SCRIPT));
+  assert.ok(cmd.includes('set "DEPS=%BRIDGE_HOME%\\deps"') && cmd.includes('set "BRIDGE_HOME=%LOCALAPPDATA%\\JJJ Scan Bridge"'), "the portable Node.js goes where pathsOf() puts deps");
+  const ps = readFileSync(NODE_SCRIPT, "utf8");
+  for (const step of ["SHASUMS256.txt", "Get-FileHash -Algorithm SHA256", "-ne $want", "--version"]) assert.ok(ps.includes(step), `get-node.ps1: ${step}`);
+  assert.match(readFileSync(join(ROOT, ".gitattributes"), "utf8"), /\*\.ps1\s+eol=crlf/);
   // Windows, checked on the GitHub runner: a plain "exit /b" after "&" gives a script the exit code 0.
   assert.ok(cmd.includes('setup.mjs" %* & call exit /b %%errorlevel%%'), "setup.cmd gives the exit code of the setup program to a script");
   assert.match(readFileSync(join(ROOT, ".gitattributes"), "utf8"), /\*\.cmd\s+-text/);
@@ -207,14 +214,14 @@ test("Windows: an install saves the start at sign-in; an uninstall removes it", 
 test("dependencies: NAPS2 is found where Windows put it; the driver that lists the scanner is advised", async (t) => {
   const x86 = join("C:/Program Files (x86)", "NAPS2", "NAPS2.Console.exe");
   const lists = { wia: { code: 0, out: "\r\n" }, twain: { code: 0, out: "EPSON DS-410\r\n" } };
-  const { run, calls } = fakeRun((c, a) => (c === "winget" ? { code: 0, out: "v1.9" } : a.includes("--listdevices") ? lists[a[a.indexOf("--driver") + 1]] : undefined));
+  const { run, calls } = fakeRun((c, a) => (a.includes("--listdevices") ? lists[a[a.indexOf("--driver") + 1]] : undefined));
   const { ctx } = await ctxFor(t, { platform: "win32", run, exists: (p) => p === x86, env: { ProgramFiles: "C:/Program Files", "ProgramFiles(x86)": "C:/Program Files (x86)" } }, null);
   ctx.paths = pathsOf({ JJJ_SCAN_BRIDGE_HOME: mkdtempSync(join(os.tmpdir(), "bridge-deps-")) }, "win32");
   t.after(() => rmSync(ctx.paths.home, { recursive: true, force: true }));
   assert.equal(findNaps2(ctx, settings(ctx)), x86);
   const d = await dependencies(ctx);
-  assert.deepEqual(d.node, { ok: true, version: process.versions.node });
-  assert.deepEqual(d.naps2, { ok: true, path: x86, inSettings: false });
+  assert.deepEqual(d.node, { ok: true, version: process.versions.node, portable: false });
+  assert.deepEqual(d.naps2, { ok: true, path: x86, inSettings: false, portable: false });
   assert.deepEqual(d.scanners, { wia: { names: [], error: "" }, twain: { names: ["EPSON DS-410"], error: "" } });
   assert.deepEqual([d.driver, d.advice], ["wia", { driver: "twain" }]);
   assert.deepEqual(calls.filter((c) => c.command === x86).map((c) => c.args), [["--listdevices", "--driver", "wia"], ["--listdevices", "--driver", "twain"]]);
@@ -229,16 +236,12 @@ test("dependencies: NAPS2 is found where Windows put it; the driver that lists t
   assert.deepEqual(readSettings(ctx), { naps2: { command: x86, driver: "twain" } }, "a wrong value is never written");
 });
 
-test("dependencies: no NAPS2, no winget, a NAPS2 that fails — each one is said plainly", async (t) => {
-  const none = await ctxFor(t, { platform: "win32", run: fakeRun((c) => (c === "winget" ? { code: -1, missing: true } : undefined)).run, exists: () => false }, {});
+test("dependencies: no NAPS2, a NAPS2 that fails — each one is said plainly", async (t) => {
+  const none = await ctxFor(t, { platform: "win32", run: fakeRun().run, exists: () => false }, {});
   writeFileSync(none.ctx.paths.config, "{}");
   const d = await dependencies(none.ctx);
-  assert.deepEqual({ naps2: d.naps2, winget: d.winget, scanners: d.scanners }, { naps2: { ok: false, path: "", inSettings: true }, winget: { ok: false }, scanners: {} });
-
-  const { run, calls } = fakeRun();
-  assert.equal(await wingetInstall({ run }, WINGET.naps2), true);
-  assert.deepEqual([calls[0].command, ...calls[0].args], ["winget", "install", "--id", "Cyanfish.NAPS2", "--exact", "--source", "winget", "--accept-source-agreements", "--accept-package-agreements"]);
-  assert.equal(calls[0].opt.inherit, true, "the person sees winget's progress and Windows' questions");
+  assert.deepEqual({ naps2: d.naps2, scanners: d.scanners }, { naps2: { ok: false, path: "", inSettings: true, portable: false }, scanners: {} });
+  assert.equal("winget" in d, false, "the setup does not use winget any more");
 
   assert.deepEqual(await listScanners({ run: async () => ({ code: 1, out: "", err: "Unhandled exception\r\nThe TWAIN driver is not installed.\r\n" }) }, "naps2", "twain"), { names: [], error: "The TWAIN driver is not installed." });
   assert.deepEqual(await listScanners({ run: async () => ({ code: -1, missing: true, out: "", err: "" }) }, "naps2", "wia"), { names: [], error: "NAPS2 did not start." });
@@ -288,4 +291,108 @@ test("without the menu: one word does one thing and the exit code tells a script
   const unknown = await runSetup(["reinstall"], { env });
   assert.equal(unknown.code, 1);
   assert.match(unknown.err, /Unknown command: reinstall/);
+});
+
+// ---- portable NAPS2 ----
+const ZIP_BYTES = Buffer.from("a stand-in for the NAPS2 zip");
+const SHA = createHash("sha256").update(ZIP_BYTES).digest("hex");
+const RELEASE = { tag_name: "v8.2.1", assets: [
+  { name: "naps2-8.2.1-win-x64.exe", browser_download_url: "https://github.com/x/naps2-8.2.1-win-x64.exe", digest: `sha256:${"1".repeat(64)}` },
+  { name: "naps2-8.2.1-win-x64.zip", size: 90 * 1048576, browser_download_url: "https://github.com/x/naps2-8.2.1-win-x64.zip", digest: `sha256:${SHA}` },
+  { name: "naps2-8.2.1-win-arm64.zip", browser_download_url: "https://github.com/x/naps2-8.2.1-win-arm64.zip", digest: `sha256:${"2".repeat(64)}` },
+] };
+/** fetch for the setup: GitHub's release answer and the zip. `zip` changes the bytes of the download. */
+const fakeFetch = ({ release = RELEASE, zip = ZIP_BYTES, fail = "" } = {}) => {
+  const asked = [];
+  const fetch = async (url, init) => {
+    asked.push({ url, init });
+    if (fail === "offline") throw new TypeError("fetch failed", { cause: { code: "ENOTFOUND" } });
+    if (url === NAPS2_RELEASE) return { ok: true, status: 200, json: async () => release };
+    return { ok: true, status: 200, arrayBuffer: async () => zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.byteLength) };
+  };
+  return { fetch, asked };
+};
+/** unzip for the setup: puts NAPS2.Console.exe in an App folder, as a zip can. */
+const fakeUnzip = (withExe = true) => async (ctx, file, dest) => { mkdirSync(join(dest, "App"), { recursive: true }); if (withExe) writeFileSync(join(dest, "App", "NAPS2.Console.exe"), "exe"); };
+
+test("portable NAPS2: the zip for this PC, with its SHA-256 from GitHub", () => {
+  assert.deepEqual(pickNaps2(RELEASE), { name: "naps2-8.2.1-win-x64.zip", url: "https://github.com/x/naps2-8.2.1-win-x64.zip", sha256: SHA, version: "8.2.1", size: 90 * 1048576 });
+  assert.equal(pickNaps2(RELEASE, "arm64").name, "naps2-8.2.1-win-arm64.zip");
+  assert.equal(pickNaps2({ assets: [{ name: "naps2-8.2.1-win-x64.msi" }] }), null, "an installer is not a portable zip");
+  assert.equal(pickNaps2({ tag_name: "v8.2.1", assets: [{ name: "naps2-8.2.1-win-x64.zip", browser_download_url: "u" }] }).sha256, "", "no digest: no SHA-256");
+});
+
+test("portable NAPS2: download, SHA-256, unpack, a run of NAPS2.Console.exe, then the settings", async (t) => {
+  const { fetch, asked } = fakeFetch();
+  const { run, calls } = fakeRun();
+  const { ctx } = await ctxFor(t, { fetch, run, unzip: fakeUnzip() }, {});
+  const said = [];
+  const r = await installNaps2(ctx, { say: (l) => said.push(l) });
+  const exe = join(ctx.paths.naps2Dir, "App", "NAPS2.Console.exe");
+  assert.deepEqual(r, { version: "8.2.1", path: exe });
+  assert.equal(asked[0].init.headers["User-Agent"], "jjj-scan-bridge-setup");
+  assert.deepEqual(calls.map((c) => [c.command, ...c.args]), [[join(`${ctx.paths.naps2Dir}.new`, "App", "NAPS2.Console.exe"), "--listdevices", "--driver", "wia"]], "the new NAPS2 runs once before it replaces the copy before");
+  assert.equal(readSettings(ctx).naps2.command, exe, "the settings name the portable NAPS2");
+  assert.equal(findNaps2(ctx, settings(ctx)), exe);
+  assert.deepEqual(readdirSync(ctx.paths.deps), ["naps2"], "no zip and no unpack folder stay behind");
+  assert.ok(said.some((l) => l.includes(`SHA-256 is correct: ${SHA}`)));
+  writeSettings(ctx, { driver: "naps2" });
+  assert.equal((await dependencies({ ...ctx, platform: "win32" })).naps2.portable, true);
+});
+
+test("portable NAPS2: nothing changes on a wrong SHA-256, no SHA-256, no zip, a NAPS2 that does not run, or no internet", async (t) => {
+  const { ctx } = await ctxFor(t, { run: fakeRun().run, unzip: fakeUnzip() }, {});
+  const before = readSettings(ctx);
+  const cases = [
+    [{ fetch: fakeFetch({ zip: Buffer.from("changed on the way") }).fetch }, /is not correct \(SHA-256 [0-9a-f]{64}, expected [0-9a-f]{64}\)\. Nothing was installed/],
+    [{ fetch: fakeFetch({ release: { tag_name: "v8", assets: [{ name: "naps2-8-win-x64.zip", browser_download_url: "u" }] } }).fetch }, /GitHub gave no SHA-256/],
+    [{ fetch: fakeFetch({ release: { tag_name: "v8", assets: [] } }).fetch }, /has no portable zip for Windows x64/],
+    [{ fetch: fakeFetch().fetch, unzip: fakeUnzip(false) }, /has no NAPS2\.Console\.exe/],
+    [{ fetch: fakeFetch().fetch, run: fakeRun(() => ({ code: -532462766, err: "You must install .NET to run this application." })).run }, /The new NAPS2 does not run \(You must install \.NET/],
+    [{ fetch: fakeFetch({ fail: "offline" }).fetch }, /could not reach api\.github\.com .*ENOTFOUND/],
+  ];
+  for (const [over, error] of cases) {
+    await assert.rejects(installNaps2({ ...ctx, ...over }), (e) => e instanceof SetupError && error.test(e.message));
+    assert.deepEqual(readSettings(ctx), before);
+    assert.equal(existsSync(ctx.paths.naps2Dir), false);
+    assert.deepEqual(existsSync(ctx.paths.deps) ? readdirSync(ctx.paths.deps) : [], [], "no zip and no unpack folder stay behind");
+  }
+});
+
+test("files in folders: findFile looks 3 levels down; inside() knows a folder from a name that starts the same", () => {
+  const dir = mkdtempSync(join(os.tmpdir(), "bridge-find-"));
+  mkdirSync(join(dir, "a", "b"), { recursive: true });
+  writeFileSync(join(dir, "a", "b", "NAPS2.Console.exe"), "");
+  assert.equal(findFile(dir, "naps2.console.exe"), join(dir, "a", "b", "NAPS2.Console.exe"));
+  assert.equal(findFile(dir, "NAPS2.Console.exe", 1), "");
+  assert.equal(inside(join(dir, "a", "x"), dir), true);
+  assert.equal(inside(`${dir}-other/x`, dir), false);
+  assert.equal(inside(dir, dir), false);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("settings: the copy of the scans, the page size, the profile and the Auto Scan wait, with and without the menu", async (t) => {
+  const { home } = await ctxFor(t);
+  const env = { JJJ_SCAN_BRIDGE_HOME: home, USERPROFILE: home };
+  const backup = join(home, "copies");
+  const set = await runSetup(["settings", "--backup", "on", "--backup-folder", backup, "--keep-days", "14", "--page-size", "auto", "--profile", "JJJ receipts", "--wait-minutes", "20"], { env });
+  assert.equal(set.code, 0, set.err);
+  assert.match(set.out, new RegExp(`Copy of the scans: on, ${backup.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")} \\(kept 14 days\\)`));
+  assert.match(set.out, /Page size for NAPS2: auto; NAPS2 profile: JJJ receipts/);
+  assert.match(set.out, /Auto Scan waits for paper: 20 minute/);
+  const ctx = context({ env, platform: "linux" });
+  assert.deepEqual(readSettings(ctx).backup, { enabled: true, folder: backup, keepDays: 14 });
+  assert.equal(existsSync(backup), true, "the folder is made");
+  assert.equal((await runSetup(["settings", "--page-size", "none", "--backup", "off"], { env })).code, 0);
+  assert.equal(settings(ctx).naps2.pageSize, "");
+  assert.equal(settings(ctx).backup.enabled, false);
+  assert.equal(settings(ctx).backup.folder, backup, "off keeps the folder for the next time");
+  const bad = await runSetup(["settings", "--keep-days", "0"], { env });
+  assert.equal(bad.code, 1);
+  assert.match(bad.err, /keepDays/);
+  // the menu: 7 Settings, 1 copy on (Enter: the folder before), 5 wait 45, 0 back, 0 exit
+  const menu = await runSetup([], { env, input: "7\n1\n\n5\n45\n0\n0\n" });
+  assert.equal(menu.code, 0, menu.err);
+  assert.ok(menu.out.includes("7. Settings (copy of the scans, page size, Auto Scan)"));
+  assert.deepEqual([settings(ctx).backup.enabled, settings(ctx).wait.minutes], [true, 45]);
 });
