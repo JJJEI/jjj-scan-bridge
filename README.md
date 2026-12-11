@@ -351,8 +351,11 @@ JJJ ERP (`JJJEI/JJJEI-AUTOMATION`) holds the other side: `src/lib/scanner.js` an
 1. Change `version` in `package.json` and `VERSION` in `core/config.mjs`. A test fails when they differ.
 2. Add the version to `CHANGELOG.md`.
 3. Merge to `main` after the workflows are green.
-4. Make the tag: `git tag v<version>`, then `git push origin v<version>`. The workflow `installer` builds and tests the installer again, then makes the GitHub release with `JJJ-Scan-Bridge-Setup.exe` and its SHA-256. The link *releases/latest/download/JJJ-Scan-Bridge-Setup.exe* then gives the new version.
-5. The zip file is still there for `setup.cmd`: `npm run zip`, or **Code → Download ZIP** on GitHub.
+4. Make the release. Do one of these:
+   - On GitHub, select **Releases**, then **Draft a new release**. In **Choose a tag**, type `v<version>` and select **Create new tag**. The target is `main`. Select **Publish release**.
+   - Or push a tag: `git tag v<version>`, then `git push origin v<version>`.
+5. The workflow `installer` builds and tests the installer again, then attaches `JJJ-Scan-Bridge-Setup.exe` and its SHA-256 to the release. This takes about 5 minutes. The link *releases/latest/download/JJJ-Scan-Bridge-Setup.exe* then gives the new version.
+6. The zip file is still there for `setup.cmd`: `npm run zip`, or **Code → Download ZIP** on GitHub.
 
 `setup.cmd`, `start-scan-bridge.cmd` and `setup/get-node.ps1` must keep Windows line ends (CRLF). `.gitattributes` and a test keep them.
 
