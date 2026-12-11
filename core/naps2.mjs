@@ -34,9 +34,12 @@ export function scanArgs(naps2, { device, source, color, dir }) {
   return [
     ...(naps2.commandArgs || []),
     "-o", join(dir, naps2.output || "page.jpg"),
-    "--noprofile", "--driver", naps2.driver || "wia", "--device", device,
+    // A NAPS2 profile keeps settings that have no option of their own (Auto-crop, NAPS2 8.5 or later).
+    ...(naps2.profile ? ["--profile", naps2.profile] : ["--noprofile"]),
+    "--driver", naps2.driver || "wia", "--device", device,
     "--source", naps2.sources?.[source] || source,
     "--dpi", String(naps2.dpi || 300), "--bitdepth", BIT_DEPTH[color] || "color",
+    ...(naps2.pageSize ? ["--pagesize", naps2.pageSize] : []),
     "--force",
     ...(naps2.extraArgs || []),
   ];

@@ -15,12 +15,15 @@ const wait = (ms, signal) => new Promise((resolve, reject) => {
 
 export function simulatedDriver(config) {
   const sim = config.simulated || {};
+  // paperEveryMs (a demo of Auto Scan): the feeder is empty after each scan, and has paper again after this time
+  let fedAt = Date.now();
   return {
     name: "simulated",
     async check() { return { ok: true, text: "sample pages, no scanner" }; },
     async devices() { return sim.devices || [SIMULATED_NAME]; },
-    async paper() { return sim.paper || "ready"; },
+    async paper() { if (sim.paperEveryMs > 0) return Date.now() - fedAt >= sim.paperEveryMs ? "ready" : "empty"; return sim.paper || "ready"; },
     async scan({ source, dir, signal }) {
+      fedAt = Date.now();
       const n = Number(sim.pages?.[source] ?? 1);
       if (n < 1) { await wait(sim.delayMs ?? 400, signal); return; } // an empty feeder: no page
       for (let i = 1; i <= n; i++) {

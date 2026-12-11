@@ -9,7 +9,7 @@ export const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ESC[c]);
 export const SOURCE_NAME = { feeder: "Feeder", duplex: "Feeder, both sides", glass: "Flatbed" };
 export const COLOR_NAME = { color: "Colour", gray: "Grey", bw: "Black and white" };
 const PAPER_NAME = { ready: "Paper is in the feeder.", empty: "The feeder is empty.", unknown: "Not known (the scanner does not tell)." };
-const STATE_NAME = { scanning: "Scanning", done: "Done", failed: "Failed", cancelled: "Stopped" };
+const STATE_NAME = { waiting: "Waiting for paper (Auto Scan)", scanning: "Scanning", done: "Done", failed: "Failed", cancelled: "Stopped" };
 
 const CSS = `
 :root{color-scheme:light}
@@ -39,14 +39,15 @@ const list = (items) => (items.length ? `<ul>${items.map((i) => `<li>${esc(i)}</
 
 /**
  * `v`: { name, version, port, driver, check: { ok, text }, devices, devicesError, paper, sources, origins, startedAt,
- * busy, scans: [{ at, device, source, color, pages, state, code }], lines, logFile, logProblem, configFile, refresh }.
+ * busy, backup: { enabled, folder, keepDays }, waitMinutes, scans: [{ at, device, source, color, pages, state, auto, error }], lines,
+ * logFile, logProblem, configFile, refresh }.
  */
 export function statusPage(v) {
   const noScanner = !v.devicesError && !v.devices.length;
   const tone = v.devicesError || !v.check.ok ? "bad" : noScanner ? "warn" : "ok";
-  const headline = v.devicesError || !v.check.ok ? "The bridge is on, but it cannot scan" : noScanner ? "The bridge is on, but no scanner was found" : v.busy ? "The bridge is on: a scan runs now" : "The bridge is on and ready";
+  const headline = v.devicesError || !v.check.ok ? "The bridge is on, but it cannot scan" : noScanner ? "The bridge is on, but no scanner was found" : v.busy ? "The bridge is on: a scan runs or waits for paper" : "The bridge is on and ready";
   const scans = v.scans.length
-    ? `<table><thead><tr><th>Time</th><th>Scanner</th><th>Paper source</th><th>Colour</th><th>Pages</th><th>Result</th></tr></thead><tbody>${v.scans.map((s) => `<tr><td>${esc(s.at)}</td><td>${esc(s.device)}</td><td>${esc(SOURCE_NAME[s.source] || s.source)}</td><td>${esc(COLOR_NAME[s.color] || s.color)}</td><td>${esc(s.state === "done" ? s.pages : "—")}</td><td>${esc(STATE_NAME[s.state] || s.state)}${s.error ? `: ${esc(s.error)}` : ""}</td></tr>`).join("")}</tbody></table>`
+    ? `<table><thead><tr><th>Time</th><th>Scanner</th><th>Paper source</th><th>Colour</th><th>Pages</th><th>Result</th></tr></thead><tbody>${v.scans.map((s) => `<tr><td>${esc(s.at)}</td><td>${esc(s.device)}</td><td>${esc(SOURCE_NAME[s.source] || s.source)}</td><td>${esc(COLOR_NAME[s.color] || s.color)}</td><td>${esc(s.state === "done" ? s.pages : "—")}</td><td>${s.auto ? "Auto Scan: " : ""}${esc(STATE_NAME[s.state] || s.state)}${s.error ? `: ${esc(s.error)}` : ""}</td></tr>`).join("")}</tbody></table>`
     : `<p class="note">No scan since the bridge started.</p>`;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -66,6 +67,8 @@ export function statusPage(v) {
 <dt>Paper</dt><dd>${esc(PAPER_NAME[v.paper] || PAPER_NAME.unknown)}</dd>
 <dt>Paper sources</dt><dd>${esc(v.sources.map((s) => SOURCE_NAME[s] || s).join("; "))}</dd>
 <dt>Web pages that may scan</dt><dd>${list(v.origins)}</dd>
+<dt>Auto Scan</dt><dd>Waits up to ${esc(v.waitMinutes ?? 30)} minute(s) for paper in the feeder</dd>
+<dt>Copy of the scans</dt><dd>${v.backup?.enabled ? `On: ${esc(v.backup.folder)} (kept ${esc(v.backup.keepDays)} days)` : "Off (the setup program, Settings, turns it on)"}</dd>
 <dt>Settings file</dt><dd>${esc(v.configFile || "none (the defaults)")}</dd>
 <dt>Log file</dt><dd>${esc(v.logFile || "none (the window of the bridge shows the lines)")}${v.logProblem ? ` — cannot write: ${esc(v.logProblem)}` : ""}</dd>
 </dl></section>

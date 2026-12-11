@@ -22,6 +22,11 @@ test("the options of one scan", () => {
   assert.equal(b[b.indexOf("--source") + 1], "adf", "config.json can change the word for a source");
   assert.equal(b[b.indexOf("--dpi") + 1], "200");
   assert.deepEqual(b.slice(-2), ["--jpegquality", "80"]);
+  const c2 = scanArgs({ ...c.naps2, pageSize: "auto", profile: "JJJ receipts" }, { device: "X", source: "feeder", color: "color", dir: "d" });
+  assert.equal(c2[c2.indexOf("--pagesize") + 1], "auto", "the page size of the settings goes to NAPS2");
+  assert.equal(c2[c2.indexOf("--profile") + 1], "JJJ receipts", "a NAPS2 profile (Auto-crop) replaces --noprofile");
+  assert.equal(c2.includes("--noprofile"), false);
+  assert.equal(a.includes("--pagesize"), false, "no page size in the settings: NAPS2 gets no --pagesize");
 });
 
 test("the scanner names: one on each line, Windows line ends, no blank line, no twin", () => {

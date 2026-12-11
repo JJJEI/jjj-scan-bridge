@@ -5,12 +5,15 @@
 //   %LOCALAPPDATA%\JJJ Scan Bridge\app\          the program (an update replaces this folder only)
 //   %LOCALAPPDATA%\JJJ Scan Bridge\config.json   the settings (kept by an update)
 //   %LOCALAPPDATA%\JJJ Scan Bridge\logs\         bridge.log and one older file
+//   %LOCALAPPDATA%\JJJ Scan Bridge\deps\         portable Node.js (setup.cmd) and portable NAPS2 (Dependencies), when
+//                                                the setup downloaded them: no winget, no administrator rights
 // The bridge starts when the user signs in to Windows: one value in the Run key of that user.
 // Every function takes `ctx` (context()): tests give their own folders and a stand-in for the Windows programs.
 import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../core/config.mjs";
 import { parseDevices } from "../core/naps2.mjs";
@@ -21,8 +24,9 @@ export const SOURCE = fileURLToPath(new URL("..", import.meta.url));
 /** What an install copies. Tests, `config.json` and `node_modules` stay behind. */
 export const FILES = ["bin", "core", "fixtures", "scripts", "setup", "package.json", "README.md", "CHANGELOG.md", "LICENSE", "config.example.json", "setup.cmd", "start-scan-bridge.cmd"];
 export const RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-export const WINGET = { node: "OpenJS.NodeJS.LTS", naps2: "Cyanfish.NAPS2" };
 export const NODE_MIN = 20;
+/** Where the setup gets portable NAPS2: the latest release of the NAPS2 project on GitHub (its zip, with its SHA-256). */
+export const NAPS2_RELEASE = "https://api.github.com/repos/cyanfish/naps2/releases/latest";
 
 export class SetupError extends Error {}
 
@@ -53,14 +57,15 @@ export function startDetached(command, args, { cwd } = {}) {
 export function pathsOf(env = process.env, platform = process.platform) {
   const home = env.JJJ_SCAN_BRIDGE_HOME
     || (platform === "win32" ? join(env.LOCALAPPDATA || join(env.USERPROFILE || os.homedir(), "AppData", "Local"), APP) : join(env.XDG_DATA_HOME || join(os.homedir(), ".local", "share"), "jjj-scan-bridge"));
-  return { home, app: join(home, "app"), config: join(home, "config.json"), logs: join(home, "logs"), log: join(home, "logs", "bridge.log") };
+  const deps = join(home, "deps");
+  return { home, app: join(home, "app"), config: join(home, "config.json"), logs: join(home, "logs"), log: join(home, "logs", "bridge.log"), deps, nodeDir: join(deps, "node"), naps2Dir: join(deps, "naps2") };
 }
 
 export function context(over = {}) {
   const env = over.env || process.env, platform = over.platform || process.platform;
   return {
     env, platform, source: SOURCE, node: process.execPath, nodeVersion: process.versions.node,
-    run: runProgram, startDetached, fetch: globalThis.fetch, exists: existsSync,
+    run: runProgram, startDetached, fetch: globalThis.fetch, exists: existsSync, unzip,
     wait: (ms) => new Promise((r) => setTimeout(r, ms)), kill: (pid) => process.kill(pid),
     ...over, paths: over.paths || pathsOf(env, platform),
   };
@@ -78,11 +83,11 @@ export function readSettings(ctx) {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw new SetupError(`The settings file is not correct JSON: ${ctx.paths.config}. Correct it, or delete it to use the defaults.`);
   return v;
 }
-/** Changes some settings and keeps the others. `patch`: { sources } or { naps2: { driver } } … */
+/** Changes some settings and keeps the others. `patch`: { sources } or { naps2: { driver } } or { backup: { enabled } } … */
 export function writeSettings(ctx, patch) {
   const now = readSettings(ctx);
   const next = { ...now, ...patch };
-  if (patch.naps2) next.naps2 = { ...(now.naps2 || {}), ...patch.naps2 };
+  for (const k of ["naps2", "backup", "wait"]) if (patch[k]) next[k] = { ...(now[k] || {}), ...patch[k] };
   loadConfig({ over: next }); // a wrong value stops here with a plain sentence
   mkdirSync(ctx.paths.home, { recursive: true });
   writeFileSync(ctx.paths.config, `${JSON.stringify(next, null, 2)}\n`);
@@ -163,6 +168,8 @@ export async function stop(ctx) {
 
 // ---- install, update, uninstall ----
 const major = (v) => Number(String(v).split(".")[0]) || 0;
+/** Is `file` in `folder` (or in one of its folders)? */
+export const inside = (file, folder) => { if (!file || !folder) return false; const r = relative(resolve(folder), resolve(file)); return !!r && !r.startsWith("..") && !isAbsolute(r); };
 const same = (a, b) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
 
 /**
@@ -204,16 +211,33 @@ export async function uninstall(ctx, { keepSettings = false } = {}) {
   await setAutostart(ctx, false);
   try { process.chdir(os.tmpdir()); } catch { /* the folder can still be removed */ }
   const target = keepSettings ? ctx.paths.app : ctx.paths.home;
-  try { rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
-  catch (e) { throw new SetupError(`Windows did not let the setup remove ${target} (${e.code || e.message}). Close every window that uses this folder, then delete it yourself.`); }
-  return { wasInstalled, kept: keepSettings && existsSync(ctx.paths.home) ? ctx.paths.home : "" };
+  // The portable Node.js that runs this setup program cannot be deleted while it runs: it stays, and the person is told.
+  const busy = !keepSettings && inside(ctx.node, ctx.paths.home) ? ctx.paths.nodeDir : "";
+  const remove = (p) => rmSync(p, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  try {
+    if (!busy) remove(target);
+    else for (const p of [...readdirSync(ctx.paths.home).filter((n) => n !== "deps").map((n) => join(ctx.paths.home, n)), ...readdirSync(ctx.paths.deps).filter((n) => n !== "node").map((n) => join(ctx.paths.deps, n))]) remove(p);
+  } catch (e) { throw new SetupError(`Windows did not let the setup remove ${target} (${e.code || e.message}). Close every window that uses this folder, then delete it yourself.`); }
+  return { wasInstalled, kept: keepSettings && existsSync(ctx.paths.home) ? ctx.paths.home : "", ...(busy ? { left: busy } : {}) };
 }
 
 // ---- dependencies ----
 /** Where NAPS2's command-line program can be on a Windows PC. The path of the settings comes first. */
 export function naps2Places(ctx, cfg) {
   const e = ctx.env, at = (base) => (base ? join(base, "NAPS2", "NAPS2.Console.exe") : "");
-  return [...new Set([cfg.naps2.command, at(e.ProgramFiles), at(e["ProgramFiles(x86)"]), at(e.ProgramW6432), e.LOCALAPPDATA ? join(e.LOCALAPPDATA, "Programs", "NAPS2", "NAPS2.Console.exe") : ""].filter(Boolean))];
+  const portable = ctx.paths?.naps2Dir ? findFile(ctx.paths.naps2Dir, CONSOLE) : "";
+  return [...new Set([cfg.naps2.command, portable, at(e.ProgramFiles), at(e["ProgramFiles(x86)"]), at(e.ProgramW6432), e.LOCALAPPDATA ? join(e.LOCALAPPDATA, "Programs", "NAPS2", "NAPS2.Console.exe") : ""].filter(Boolean))];
+}
+const CONSOLE = "NAPS2.Console.exe";
+/** The first file with this name in `dir` or in its folders (3 levels at most). "" when there is none. */
+export function findFile(dir, name, depth = 3) {
+  let entries;
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return ""; }
+  const hit = entries.find((e) => e.isFile() && e.name.toLowerCase() === name.toLowerCase());
+  if (hit) return join(dir, hit.name);
+  if (depth <= 0) return "";
+  for (const e of entries) if (e.isDirectory()) { const f = findFile(join(dir, e.name), name, depth - 1); if (f) return f; }
+  return "";
 }
 export const findNaps2 = (ctx, cfg) => naps2Places(ctx, cfg).find((p) => ctx.exists(p)) || "";
 
@@ -227,34 +251,89 @@ export async function listScanners(ctx, command, driver, commandArgs = []) {
 }
 
 /**
- * What the bridge needs on this PC. Returns { node, winget, naps2, scanners, driver, advice }:
- *   node:     { ok, version }
- *   winget:   { ok }            (Windows' program installer; the setup uses it to install NAPS2)
+ * What the bridge needs on this PC. Returns { node, naps2, scanners, driver, advice }:
+ *   node:     { ok, version, portable }   portable: the Node.js that setup.cmd downloaded (deps\node)
  *   naps2:    { ok, path, inSettings }   inSettings false: found, but the settings name another place
  *   scanners: { wia: { names, error }, twain: { names, error } }   (only when NAPS2 is there)
  *   driver:   the NAPS2 driver of the settings; advice.driver: the driver that lists a scanner, when the other one does
  */
 export async function dependencies(ctx) {
   const cfg = settings(ctx);
-  const node = { ok: major(ctx.nodeVersion) >= NODE_MIN, version: ctx.nodeVersion };
-  if (cfg.driver === "simulated") return { node, simulated: true, winget: { ok: true }, naps2: { ok: true, path: "", inSettings: true }, scanners: {}, driver: "simulated", advice: {} };
-  const winget = { ok: ctx.platform === "win32" && (await ctx.run("winget", ["--version"], { timeoutMs: 15000 })).code === 0 };
+  const node = { ok: major(ctx.nodeVersion) >= NODE_MIN, version: ctx.nodeVersion, portable: inside(ctx.node, ctx.paths.deps) };
+  if (cfg.driver === "simulated") return { node, simulated: true, naps2: { ok: true, path: "", inSettings: true }, scanners: {}, driver: "simulated", advice: {} };
   const path = findNaps2(ctx, cfg);
-  const naps2 = { ok: !!path, path, inSettings: !path || path === cfg.naps2.command };
+  const naps2 = { ok: !!path, path, inSettings: !path || path === cfg.naps2.command, portable: !!path && inside(path, ctx.paths.deps) };
   const scanners = {}, advice = {};
   if (path) {
     for (const d of ["wia", "twain"]) scanners[d] = await listScanners(ctx, path, d, cfg.naps2.commandArgs);
     const mine = cfg.naps2.driver || "wia", other = mine === "wia" ? "twain" : "wia";
     if (!scanners[mine]?.names.length && scanners[other]?.names.length) advice.driver = other;
   }
-  return { node, winget, naps2, scanners, driver: cfg.naps2.driver || "wia", advice };
+  return { node, naps2, scanners, driver: cfg.naps2.driver || "wia", advice };
 }
 
-/** Installs a program with winget, in this window (the person sees the progress and Windows' questions). */
-export async function wingetInstall(ctx, id) {
-  const r = await ctx.run("winget", ["install", "--id", id, "--exact", "--source", "winget", "--accept-source-agreements", "--accept-package-agreements"], { timeoutMs: 15 * 60000, inherit: true });
-  return r.code === 0;
+// ---- portable NAPS2 (no winget, no administrator rights) ----
+/** Unpacks a zip file into `dest`: tar.exe on Windows 10 and 11, unzip on other systems. Throws SetupError. */
+export async function unzip(ctx, file, dest) {
+  mkdirSync(dest, { recursive: true });
+  const r = ctx.platform === "win32"
+    ? await ctx.run(join(ctx.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"), ["-xf", file, "-C", dest], { timeoutMs: 10 * 60000 })
+    : await ctx.run("unzip", ["-q", "-o", file, "-d", dest], { timeoutMs: 10 * 60000 });
+  if (r.code !== 0) throw new SetupError(`The zip file was not unpacked (${(r.err || r.out || `code ${r.code}`).trim().slice(0, 200)}).`);
 }
+
+/** The portable zip of NAPS2 for this PC in a GitHub release, with its SHA-256: { name, url, sha256, version } or null. */
+export function pickNaps2(release, arch = "x64") {
+  const want = arch === "arm64" ? "arm64" : "x64";
+  const asset = (release?.assets || []).find((a) => new RegExp(`^naps2-[\\d.]+(-[a-z0-9.]+)?-win-${want}\\.zip$`, "i").test(a.name || ""));
+  if (!asset) return null;
+  const sha256 = String(asset.digest || "").match(/^sha256:([0-9a-f]{64})$/i)?.[1]?.toLowerCase() || "";
+  return { name: asset.name, url: asset.browser_download_url, sha256, version: String(release.tag_name || "").replace(/^v/, ""), size: asset.size || 0 };
+}
+
+/**
+ * Downloads portable NAPS2 into deps\naps2, checks its SHA-256, unpacks it, and checks that NAPS2.Console.exe runs.
+ * Only then it replaces the copy before and saves its place in the settings. `say(line)` shows the progress.
+ * Returns { version, path }. Throws SetupError with the reason; nothing changes on a failure.
+ */
+export async function installNaps2(ctx, { say = () => {}, arch = ctx.env.PROCESSOR_ARCHITECTURE === "ARM64" ? "arm64" : "x64" } = {}) {
+  const get = async (url, what, accept) => {
+    let res;
+    try { res = await ctx.fetch(url, { headers: { "User-Agent": "jjj-scan-bridge-setup", ...(accept ? { Accept: accept } : {}) } }); }
+    catch (e) { throw new SetupError(`The setup could not reach ${new URL(url).host} for ${what} (${e?.cause?.code || e?.message || e}). Check the internet connection of this PC, then try again.`); }
+    if (!res.ok) throw new SetupError(`${new URL(url).host} answered ${res.status} for ${what}. Try again later.`);
+    return res;
+  };
+  say("Asking GitHub for the latest NAPS2 ...");
+  const pick = pickNaps2(await (await get(NAPS2_RELEASE, "the NAPS2 release", "application/vnd.github+json")).json(), arch);
+  if (!pick) throw new SetupError(`The latest NAPS2 release has no portable zip for Windows ${arch}. Install NAPS2 yourself from naps2.com, then check again.`);
+  if (!pick.sha256) throw new SetupError(`GitHub gave no SHA-256 for ${pick.name}. The setup installs no file that it cannot check. Install NAPS2 yourself from naps2.com, then check again.`);
+  say(`Downloading ${pick.name}${pick.size ? ` (${Math.round(pick.size / 1048576)} MB)` : ""} ...`);
+  const bytes = Buffer.from(await (await get(pick.url, pick.name)).arrayBuffer());
+  const got = createHash("sha256").update(bytes).digest("hex");
+  if (got !== pick.sha256) throw new SetupError(`The download of ${pick.name} is not correct (SHA-256 ${got}, expected ${pick.sha256}). Nothing was installed. Try again.`);
+  say(`SHA-256 is correct: ${got}`);
+  const fresh = `${ctx.paths.naps2Dir}.new`, zip = join(ctx.paths.deps, pick.name);
+  rmSync(fresh, { recursive: true, force: true });
+  mkdirSync(ctx.paths.deps, { recursive: true });
+  writeFileSync(zip, bytes);
+  try {
+    await ctx.unzip(ctx, zip, fresh);
+    const exe = findFile(fresh, CONSOLE);
+    if (!exe) throw new SetupError(`${pick.name} has no ${CONSOLE}. Install NAPS2 yourself from naps2.com, then check again.`);
+    say(`Checking that ${CONSOLE} runs ...`);
+    const r = await ctx.run(exe, ["--listdevices", "--driver", "wia"], { timeoutMs: 60000 });
+    if (r.missing || r.timeout || r.code !== 0) throw new SetupError(`The new NAPS2 does not run (${r.missing ? "it did not start" : r.timeout ? "no answer in 60 seconds" : (r.err || r.out || `code ${r.code}`).trim().split(/\r?\n/).slice(-1)[0].slice(0, 200)}). Nothing was changed.`);
+    rmSync(ctx.paths.naps2Dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    renameSync(fresh, ctx.paths.naps2Dir);
+  } finally { rmSync(fresh, { recursive: true, force: true }); rmSync(zip, { force: true }); }
+  const path = findFile(ctx.paths.naps2Dir, CONSOLE);
+  writeSettings(ctx, { naps2: { command: path } });
+  return { version: pick.version, path };
+}
+
+/** The PowerShell script that setup.cmd runs for a portable Node.js (nodejs.org, SHA-256 from SHASUMS256.txt). */
+export const NODE_SCRIPT = join(SOURCE, "setup", "get-node.ps1");
 
 // ---- status ----
 /** Everything "Check status" shows. `deep`: also ask NAPS2 for the scanners (some seconds). */

@@ -1,24 +1,30 @@
 #!/usr/bin/env node
 // JJJ Scan Bridge — the setup program: a menu in the terminal for the admin of the scanner PC.
-// Windows: double-click setup.cmd. It finds Node.js (and offers to install it), then opens this menu.
+// Windows: double-click setup.cmd. It finds Node.js (and offers a portable copy), then opens this menu.
 //   1. Install or update   2. Check status   3. Check or install dependencies   4. Check logs
-//   5. Start or stop the bridge   6. Uninstall
+//   5. Start or stop the bridge   6. Uninstall   7. Settings
 // The same work without the menu (for a script):
 //   setup.cmd install [--sources feeder,duplex] [--no-start] [--no-autostart]
 //   setup.cmd status | deps [--install] | logs [--lines 40] | start [--quiet] | stop
+//   setup.cmd settings [--backup on|off] [--backup-folder <folder>] [--keep-days 30] [--page-size <size>|none]
+//                      [--profile <NAPS2 profile>|none] [--wait-minutes 30]
 //   setup.cmd uninstall --yes [--keep-settings]
 // The work is in lib.mjs. This file only asks and prints.
+import { mkdirSync } from "node:fs";
+import os from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import {
-  APP, NODE_MIN, SetupError, WINGET, context, dependencies, install, logLines, setAutostart, sourceVersion,
-  start, status, stop, uninstall, wingetInstall, writeSettings,
+  APP, NODE_MIN, SetupError, context, dependencies, install, installNaps2, logLines, readSettings, setAutostart,
+  settings, sourceVersion, start, status, stop, uninstall, writeSettings,
 } from "./lib.mjs";
 
 const ctx = context();
 const argv = process.argv.slice(2);
 const has = (name) => argv.includes(`--${name}`);
 const valueOf = (name) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
-const command = argv.find((a, i) => !a.startsWith("--") && !(argv[i - 1] || "").match(/^--(sources|lines)$/)) || "";
+const VALUED = /^--(sources|lines|backup|backup-folder|keep-days|page-size|profile|wait-minutes)$/;
+const command = argv.find((a, i) => !a.startsWith("--") && !VALUED.test(argv[i - 1] || "")) || "";
 const quiet = has("quiet");
 
 // ---- the screen ----
@@ -58,9 +64,9 @@ const SOURCE_NAME = { feeder: "Feeder", duplex: "Feeder, both sides", glass: "Fl
 const address = (port) => `http://127.0.0.1:${port}/`;
 
 function printDeps(d) {
-  line(d.node.ok ? "ok" : "bad", `Node.js: ${d.node.version}${d.node.ok ? "" : ` (the bridge needs ${NODE_MIN} or later)`}`);
+  line(d.node.ok ? "ok" : "bad", `Node.js: ${d.node.version}${d.node.portable ? " (portable, in the folder of the bridge)" : ""}${d.node.ok ? "" : ` (the bridge needs ${NODE_MIN} or later)`}`);
   if (d.simulated) { line("note", "Scanner driver: simulated. The bridge sends sample pages. NAPS2 and a scanner are not necessary."); return; }
-  if (d.naps2.ok) line("ok", `NAPS2: ${d.naps2.path}${d.naps2.inSettings ? "" : " (the settings name another place)"}`);
+  if (d.naps2.ok) line("ok", `NAPS2: ${d.naps2.path}${d.naps2.portable ? " (portable)" : ""}${d.naps2.inSettings ? "" : " (the settings name another place)"}`);
   else line("bad", "NAPS2: not found on this PC. The bridge needs NAPS2 7 or later to use the scanner.");
   if (d.naps2.ok) {
     for (const [driver, r] of Object.entries(d.scanners)) {
@@ -91,6 +97,7 @@ async function printStatus(s) {
   if (s.settingsError) line("bad", s.settingsError);
   else line("note", `Settings: ${s.settingsFile || "the defaults (no settings file)"}`);
   if (s.sources.length) line("note", `Paper sources: ${s.sources.map((x) => SOURCE_NAME[x] || x).join("; ")}`);
+  if (!s.settingsError) printSettings(settings(ctx));
   if (s.deps) printDeps(s.deps);
   line("note", `Log: ${s.logFile}`);
   if (s.lastError) out(`         Last error: ${s.lastError}`);
@@ -106,20 +113,33 @@ const printLogs = (n) => {
   out(); out(dim(`  File: ${ctx.paths.log}`));
 };
 
+function printSettings(c) {
+  line("note", `Copy of the scans: ${c.backup.enabled ? `on, ${c.backup.folder} (kept ${c.backup.keepDays} days)` : "off"}`);
+  line("note", `Page size for NAPS2: ${c.naps2.pageSize || "not set (the scanner decides)"}; NAPS2 profile: ${c.naps2.profile || "none"}`);
+  line("note", `Auto Scan waits for paper: ${c.wait.minutes} minute(s) at most`);
+}
+
 // ---- the actions ----
 async function doDeps({ interactive, fix }) {
   title("Dependencies");
   let d = await dependencies(ctx);
   printDeps(d);
   if (d.simulated) return d;
+  if (!d.node.ok && ctx.platform === "win32") out(`\n  Close this window and open setup.cmd again: it offers a portable Node.js ${NODE_MIN} or later.`);
   if (!d.naps2.ok) {
-    if (ctx.platform !== "win32") { out("\n  NAPS2 and a scanner driver are for Windows. On this system, use the simulated scanner for a test."); return d; }
-    if (!d.winget.ok) { out("\n  winget (Windows' program installer) is not on this PC. Install NAPS2 yourself from naps2.com, then check again."); return d; }
-    if (fix || (interactive && await yes("Install NAPS2 now with winget?"))) {
-      out(`\n  winget install ${WINGET.naps2} ...`);
-      const ok = await wingetInstall(ctx, WINGET.naps2);
-      line(ok ? "ok" : "bad", ok ? "NAPS2 is installed." : "winget did not install NAPS2. Install it yourself from naps2.com, then check again.");
-      if (ok) { d = await dependencies(ctx); printDeps(d); }
+    if (ctx.platform !== "win32" && !fix) { out("\n  NAPS2 and a scanner driver are for Windows. On this system, use the simulated scanner for a test."); return d; }
+    out("\n  The setup can download a portable NAPS2 from GitHub (the NAPS2 project) into the folder of the bridge.");
+    out("  It checks the SHA-256 of the download and that NAPS2 runs. It needs no winget and no administrator rights.");
+    if (fix || (interactive && await yes("Download the portable NAPS2 now?"))) {
+      try {
+        const r = await installNaps2(ctx, { say: (t) => out(`  ${t}`) });
+        line("ok", `NAPS2 ${r.version} is ready: ${r.path}`);
+        line("ok", "The place of NAPS2 is saved in the settings. Stop and start the bridge to use it.");
+      } catch (e) {
+        if (!(e instanceof SetupError)) throw e;
+        line("bad", e.message);
+      }
+      d = await dependencies(ctx); printDeps(d);
     }
   }
   if (d.naps2.ok && !d.naps2.inSettings && (fix || (interactive && await yes("Save this place of NAPS2 in the settings?")))) {
@@ -156,6 +176,79 @@ async function doInstall({ interactive }) {
   if (interactive) { out("\n  Next: check NAPS2 and the scanner."); await doDeps({ interactive, fix: false }); }
 }
 
+/** Changes the settings of `patch`, then starts the bridge again when it is on, so that it uses them. */
+async function saveSettings(patch) {
+  writeSettings(ctx, patch);
+  line("ok", "The settings are saved.");
+  const s = await status(ctx, { deep: false });
+  if (s.bridge.on) { await stop(ctx); await start(ctx); line("ok", "The bridge was started again with the new settings."); }
+  printSettings(settings(ctx));
+}
+const docs = () => join(ctx.env.USERPROFILE || os.homedir(), "Documents", "JJJ Scans");
+
+async function doSettings({ interactive }) {
+  title("Settings");
+  if (!interactive) {
+    const patch = {};
+    const b = valueOf("backup");
+    if (b) {
+      if (!/^(on|off)$/i.test(b)) throw new SetupError("--backup must be on or off.");
+      patch.backup = { enabled: /^on$/i.test(b) };
+      if (patch.backup.enabled) patch.backup.folder = valueOf("backup-folder") || readSettings(ctx).backup?.folder || docs();
+    } else if (valueOf("backup-folder")) patch.backup = { folder: valueOf("backup-folder") };
+    if (valueOf("keep-days")) patch.backup = { ...(patch.backup || {}), keepDays: Number(valueOf("keep-days")) };
+    const ps = valueOf("page-size"), pr = valueOf("profile"), wm = valueOf("wait-minutes");
+    if (ps || pr) patch.naps2 = { ...(ps ? { pageSize: /^none$/i.test(ps) ? "" : ps } : {}), ...(pr ? { profile: /^none$/i.test(pr) ? "" : pr } : {}) };
+    if (wm) patch.wait = { minutes: Number(wm) };
+    if (Object.keys(patch).length) {
+      if (patch.backup?.folder) mkdirSync(patch.backup.folder, { recursive: true });
+      await saveSettings(patch);
+    } else printSettings(settings(ctx));
+    return;
+  }
+  for (;;) {
+    const c = settings(ctx);
+    printSettings(c);
+    out();
+    out(`  1. Copy of the scans on this PC: ${c.backup.enabled ? "turn OFF" : "turn ON"}`);
+    out("  2. Folder and days of the copies");
+    out("  3. Page size for NAPS2");
+    out("  4. NAPS2 profile (for example one with Auto-crop)");
+    out("  5. How long Auto Scan waits for paper");
+    out("  0. Back");
+    const a = await ask("Type a number, then press Enter:");
+    if (a === null || a === "0" || a === "") return;
+    try {
+      if (a === "1") {
+        if (c.backup.enabled) await saveSettings({ backup: { enabled: false } });
+        else {
+          const f = (await ask(`Folder for the copies (Enter: ${c.backup.folder || docs()}):`)) || c.backup.folder || docs();
+          mkdirSync(f, { recursive: true });
+          await saveSettings({ backup: { enabled: true, folder: f } });
+        }
+      } else if (a === "2") {
+        const f = (await ask(`Folder for the copies (Enter: ${c.backup.folder || docs()}):`)) || c.backup.folder || docs();
+        const days = (await ask(`Keep the copies for how many days? (Enter: ${c.backup.keepDays}):`)) || String(c.backup.keepDays);
+        mkdirSync(f, { recursive: true });
+        await saveSettings({ backup: { folder: f, keepDays: Number(days) } });
+      } else if (a === "3") {
+        out("  NAPS2 gives this value to the scanner driver (--pagesize). Confirm it on this scanner: scan a long receipt.");
+        out("  Type none to send no page size. The scanner then decides.");
+        const v = await ask(`Page size (Enter: keep ${c.naps2.pageSize || "none"}):`);
+        if (v) await saveSettings({ naps2: { pageSize: /^none$/i.test(v) ? "" : v } });
+      } else if (a === "4") {
+        out("  Make the profile in the NAPS2 window first (Profiles, Advanced: Auto-crop, NAPS2 8.5 or later).");
+        out("  Type none to scan without a profile.");
+        const v = await ask(`NAPS2 profile name (Enter: keep ${c.naps2.profile || "none"}):`);
+        if (v) await saveSettings({ naps2: { profile: /^none$/i.test(v) ? "" : v } });
+      } else if (a === "5") {
+        const v = await ask(`Minutes, 1 to 480 (Enter: keep ${c.wait.minutes}):`);
+        if (v) await saveSettings({ wait: { minutes: Number(v) } });
+      } else line("note", `"${a}" is not in the menu.`);
+    } catch (e) { line("bad", e instanceof SetupError ? e.message : e?.message || String(e)); }
+  }
+}
+
 async function doStart() {
   const r = await start(ctx);
   line("ok", r.already ? `The bridge is already ON at ${address(r.port)} (process ${r.pid}).` : `The bridge is ON at ${address(r.port)} (process ${r.pid}).`);
@@ -175,7 +268,8 @@ async function doUninstall({ interactive }) {
   const r = await uninstall(ctx, { keepSettings: keep });
   line("ok", r.wasInstalled ? `${APP} is removed from this PC.` : `${APP} was not installed. Nothing was removed.`);
   if (r.kept) line("note", `The settings and the logs stay in ${r.kept}`);
-  line("note", "NAPS2, Node.js and the scanner driver stay on the PC. Remove them in Windows Settings > Apps, if you want.");
+  if (r.left) line("note", `The portable Node.js runs this window. Close the window, then delete the folder ${r.left}`);
+  line("note", "A NAPS2 or a Node.js that was installed with its own installer, and the scanner driver, stay on the PC. Remove them in Windows Settings > Apps, if you want.");
 }
 
 // ---- the menu ----
@@ -194,6 +288,7 @@ async function menu() {
     out("  4. Check logs");
     out(`  5. ${s.bridge.on ? "Stop the bridge" : "Start the bridge"}`);
     out("  6. Uninstall");
+    out("  7. Settings (copy of the scans, page size, Auto Scan)");
     out("  0. Exit");
     const a = await ask("Type a number, then press Enter:");
     if (a === null || a === "0" || /^(q|exit)$/i.test(a)) return;
@@ -203,6 +298,7 @@ async function menu() {
       else if (a === "3") await doDeps({ interactive: true, fix: false });
       else if (a === "4") printLogs(40);
       else if (a === "5") { title(s.bridge.on ? "Stop the bridge" : "Start the bridge"); if (s.bridge.on) await doStop(); else await doStart(); }
+      else if (a === "7") { await doSettings({ interactive: true }); continue; }
       else if (a === "6") { await doUninstall({ interactive: true }); if (s.fromInstalledCopy) { out("\n  This setup program was a part of the installed copy. It closes now."); return; } }
       else { line("note", `"${a}" is not in the menu.`); }
     } catch (e) { out(); line("bad", e instanceof SetupError ? e.message : `The setup had an error: ${e?.stack || e}`); }
@@ -215,7 +311,9 @@ const HELP = `${APP} setup ${sourceVersion(ctx)}
   setup.cmd                      the menu
   setup.cmd install              install or update  [--sources feeder,duplex] [--no-start] [--no-autostart]
   setup.cmd status               installed? on? dependencies, the last log line
-  setup.cmd deps                 check NAPS2 and the scanner  [--install: install NAPS2 and save the corrections]
+  setup.cmd deps                 check NAPS2 and the scanner  [--install: download portable NAPS2 and save the corrections]
+  setup.cmd settings             show or change: [--backup on|off] [--backup-folder <folder>] [--keep-days 30]
+                                 [--page-size <size>|none] [--profile <NAPS2 profile>|none] [--wait-minutes 30]
   setup.cmd logs                 the last log lines  [--lines 40]
   setup.cmd start | stop         start or stop the bridge  [--quiet]
   setup.cmd uninstall --yes      remove the bridge  [--keep-settings]`;
@@ -227,6 +325,7 @@ try {
   else if (command === "install") await doInstall({ interactive: false });
   else if (command === "status") { const s = await status(ctx); await printStatus(s); code = s.installed && s.bridge.on ? 0 : 1; }
   else if (command === "deps") { const d = await doDeps({ interactive: false, fix: has("install") }); code = d.node.ok && d.naps2.ok && (d.simulated || Object.values(d.scanners).some((r) => r.names.length)) ? 0 : 1; }
+  else if (command === "settings") await doSettings({ interactive: false });
   else if (command === "logs") printLogs(Number(valueOf("lines")) || 40);
   else if (command === "start") await doStart();
   else if (command === "stop") await doStop();

@@ -1,7 +1,7 @@
 {
   "name": "jjj-scan-bridge",
   "productName": "JJJ Scan Bridge",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "JJJ Scan Bridge: a small program on the scanner PC. It lets JJJ ERP start a scan and get the pages.",
   "private": true,
   "license": "MIT",

@@ -6,6 +6,17 @@
   "keepMinutes": 10,
   "maxPages": 50,
   "scanTimeoutSeconds": 300,
+  "wait": {
+    "minutes": 30,
+    "checkMs": 1000,
+    "settleMs": 1500,
+    "tryEverySeconds": 5
+  },
+  "backup": {
+    "enabled": false,
+    "folder": "",
+    "keepDays": 30
+  },
   "naps2": {
     "command": "C:\\Program Files\\NAPS2\\NAPS2.Console.exe",
     "driver": "wia",
@@ -17,6 +28,8 @@
       "duplex": "duplex",
       "glass": "glass"
     },
+    "pageSize": "",
+    "profile": "",
     "extraArgs": []
   },
   "paper": {

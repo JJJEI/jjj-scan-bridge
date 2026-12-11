@@ -40,3 +40,21 @@ jobs:
           node-version: 22
       # Through setup.cmd on Windows: install, the start at sign-in, the status page, a scan, an update, uninstall.
       - run: npm run test:installed
+  portable:
+    # The portable dependencies, for real: Node.js from nodejs.org and NAPS2 from its GitHub releases.
+    name: portable Node.js and NAPS2 (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: get-node.ps1 downloads Node.js, checks the SHA-256 and runs node.exe
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File setup\get-node.ps1 -Dest "$env:RUNNER_TEMP\deps"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "$env:RUNNER_TEMP\deps\node\node.exe" --version
+      - name: the portable NAPS2 (download, SHA-256, a run of NAPS2.Console.exe)
+        run: node test/portable.e2e.mjs
