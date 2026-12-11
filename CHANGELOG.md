@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.1 — 2026-12-11
+
+- **A Windows installer.** `JJJ-Scan-Bridge-Setup.exe`, on the page of each release. Open it and follow the steps: the paper sources of the scanner, the portable NAPS2 (a check box), then Finish. It brings its own portable Node.js: the PC needs no Node.js before. One Windows user, no administrator rights.
+- The installer uses the setup program: the same folder (`%LOCALAPPDATA%\JJJ Scan Bridge`), the same start at sign-in, the same settings. An update keeps the settings and the logs. Its output goes to `logs\installer.log`.
+- The Start menu gets **JJJ Scan Bridge** with *Status page*, *Setup menu* and *Uninstall*. Windows Settings > Apps lists the bridge.
+- A silent install for a script: `JJJ-Scan-Bridge-Setup.exe /VERYSILENT /SOURCES=feeder,duplex`.
+- The workflow `installer.yml` builds the installer and tests it on Windows: install, update while the bridge is on, uninstall. A tag `v<version>` attaches it to a GitHub release.
+- The installer has no code signature yet. Windows SmartScreen can show *Windows protected your PC*: select **More info**, then **Run anyway**.
+- `setup.cmd` and the bridge did not change.
+
 ## 0.3.0 — 2026-12-11
 
 From the feedback after the second test.

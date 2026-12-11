@@ -21,13 +21,48 @@ The bridge never talks to the internet. It holds no password and no key. It neve
 
 ## What the PC needs
 
-- Windows 10 or 11.
-- Node.js 20 or later. When the PC has none, `setup.cmd` offers a portable copy from nodejs.org.
+- Windows 10 or 11 (64-bit).
+- Node.js 20 or later. The installer brings a portable copy. Without the installer, `setup.cmd` offers a portable copy from nodejs.org.
 - NAPS2 7 or later (8.5 or later for Auto-crop). The setup program offers a portable copy from GitHub.
 - The driver of the scanner from its maker (Epson DS-410: *Epson Scan 2*). You install this one yourself.
 - Chrome or Edge.
 
-## Install (the admin of the scanner PC)
+## Install with the installer (the easiest way)
+
+The admin of the scanner PC does these steps. The installer needs no administrator rights.
+
+1. Install the driver of the scanner from its maker (Epson DS-410: *Epson Scan 2*). Connect the scanner.
+2. Download the installer: [JJJ-Scan-Bridge-Setup.exe](https://github.com/JJJEI/jjj-scan-bridge/releases/latest/download/JJJ-Scan-Bridge-Setup.exe). The [Releases](https://github.com/JJJEI/jjj-scan-bridge/releases) page has each version.
+3. Open the file. If Windows shows *Windows protected your PC*, select **More info**, then **Run anyway**. The installer has no code signature yet.
+4. Select **Next**. Select the paper sources of the scanner. For an Epson DS-410, select *A feeder only*.
+5. Keep the check box *Download the portable NAPS2* on. Select **Install**.
+6. On the last page, read the notes. Keep *Open the status page* on and select **Finish**.
+7. Expect the status page with *The bridge is on and ready*. Its address is `http://127.0.0.1:47826/`.
+8. Open JJJ ERP on the same PC. Open a record and select **Scan from the scanner**.
+9. If the browser asks to connect to apps on this device, select **Allow**.
+
+The installer:
+
+- Puts the bridge in `%LOCALAPPDATA%\JJJ Scan Bridge`, with a portable Node.js. The PC needs no Node.js before.
+- Saves the start at sign-in and starts the bridge. No window stays open.
+- Adds **JJJ Scan Bridge** to the Start menu: *Status page*, *Setup menu* (the menu below) and *Uninstall*.
+- Writes what it did to `%LOCALAPPDATA%\JJJ Scan Bridge\logs\installer.log`.
+
+To update, download and open the installer of the new version. The settings and the logs stay.
+To uninstall, use Windows **Settings > Apps > Installed apps > JJJ Scan Bridge > Uninstall**, or the Start menu. The uninstaller asks if you want to keep the settings and the logs.
+
+For a script (one PC or many), the installer runs without a window:
+
+```
+JJJ-Scan-Bridge-Setup.exe /VERYSILENT /SOURCES=feeder,duplex
+```
+
+- `/SOURCES=feeder,duplex,glass` (a feeder and a flatbed), `feeder,duplex` (a feeder only) or `glass` (a flatbed only). Without it, the setting stays as it is.
+- `/MERGETASKS="!naps2"`: do not download the portable NAPS2.
+- `/LOG=<file>`: the log of the installer itself.
+- `unins000.exe /VERYSILENT` in the folder of the bridge uninstalls it, with the settings.
+
+## Install with setup.cmd (without the installer)
 
 1. Get the folder of the bridge: on GitHub, select **Code**, then **Download ZIP**. Unpack the zip file.
 2. Double-click `setup.cmd`. A window with a menu opens.
@@ -59,7 +94,7 @@ The setup does not use `winget`. A step is done only when its check passes: the 
 | 7 | Settings | The copy of the scans on this PC (on or off, the folder, the days), the page size and the profile for NAPS2, how long Auto Scan waits. A bridge that is on starts again with the new settings. |
 | 0 | Exit | Closes the menu. The bridge stays on. |
 
-To open the menu again after the install, open `setup.cmd` in the installed copy:
+To open the menu again after the install, select **Start > JJJ Scan Bridge > Setup menu** (after the installer), or open `setup.cmd` in the installed copy:
 `%LOCALAPPDATA%\JJJ Scan Bridge\app\setup.cmd`.
 
 For a script, each task has a word. The exit code is 0 when the task is done.
@@ -81,13 +116,16 @@ setup.cmd uninstall --yes [--keep-settings]
 | `%LOCALAPPDATA%\JJJ Scan Bridge\app\` | The program. An update replaces this folder only. |
 | `%LOCALAPPDATA%\JJJ Scan Bridge\config.json` | The settings. The file is there only after a setting changed. |
 | `%LOCALAPPDATA%\JJJ Scan Bridge\logs\bridge.log` | The log. At 1 MB it becomes `bridge.log.1` and a new file starts. |
-| `%LOCALAPPDATA%\JJJ Scan Bridge\deps\node\` | The portable Node.js, when `setup.cmd` downloaded it. An update keeps it. |
+| `%LOCALAPPDATA%\JJJ Scan Bridge\deps\node\` | The portable Node.js, from the installer or from `setup.cmd`. An update keeps it (the installer puts its own version). |
 | `%LOCALAPPDATA%\JJJ Scan Bridge\deps\naps2\` | The portable NAPS2, when the setup downloaded it. An update keeps it. |
+| `%LOCALAPPDATA%\JJJ Scan Bridge\unins000.exe`, `status-page.url` | The uninstaller and the link of the Start menu, after the installer. |
 | Registry, `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `JJJ Scan Bridge` | The start at sign-in. |
 
 ### Update
 
-The installed copy cannot update itself. Its `setup.cmd` refuses with *This is the installed copy*. Always start the update from the folder of the new version.
+With the installer: download and open the installer of the new version (*Install with the installer*, steps 2 to 7).
+
+With `setup.cmd`: the installed copy cannot update itself. Its `setup.cmd` refuses with *This is the installed copy*. Always start the update from the folder of the new version.
 
 1. On GitHub, select **Code**, then **Download ZIP**. Unpack the zip file to a new folder, for example your Downloads folder.
 2. Double-click `setup.cmd` in that new folder.
@@ -279,6 +317,7 @@ For this PC only, without an `Origin`:
 - `core/page.mjs` — the status page. `core/log.mjs` — the log.
 - `core/naps2.mjs` — the NAPS2 driver. `core/simulated.mjs` — the simulated scanner. `core/backup.mjs` — the copy of the scans.
 - `core/config.mjs` — the settings, the version and the protocol number.
+- `installer/jjj-scan-bridge.iss` — the Windows installer (Inno Setup 6). It brings a portable Node.js and runs `setup/setup.mjs`: it does no install work of its own.
 - `setup.cmd` — finds Node.js (or gets a portable copy with `setup/get-node.ps1`), then opens `setup/setup.mjs` (the menu). `setup/lib.mjs` — the work of the setup.
 - `scripts/feeder-status.ps1` — asks WIA if paper is in the feeder. It changes nothing.
 - `fixtures/` — the two sample pages of the simulated scanner.
@@ -288,7 +327,11 @@ For this PC only, without an `Origin`:
 ```
 npm test                  the server, the log, the NAPS2 driver against a stand-in, the setup program
 npm run test:installed    one whole life of an installed bridge, through setup.cmd (the workflow runs it)
+npm run test:installer    the same with the Windows installer: node test/installer.e2e.mjs <the .exe> (Windows only)
 ```
+
+- The workflow `.github/workflows/installer.yml` builds the installer with Inno Setup and runs `test:installer` on Windows.
+- `test/installer.test.mjs` (in `npm test`) checks that the installer and the setup program agree: the files, the commands, the paper sources.
 
 - The workflow `.github/workflows/test.yml` runs both on Windows and Linux for each push and pull request.
 - Do not run `npm run test:installed` on a PC that has the bridge installed. It uses the real start at sign-in.
@@ -307,8 +350,9 @@ JJJ ERP (`JJJEI/JJJEI-AUTOMATION`) holds the other side: `src/lib/scanner.js` an
 
 1. Change `version` in `package.json` and `VERSION` in `core/config.mjs`. A test fails when they differ.
 2. Add the version to `CHANGELOG.md`.
-3. Merge to `main` after the workflow is green.
-4. Make the zip file for the admins: `npm run zip`, or **Code → Download ZIP** on GitHub.
+3. Merge to `main` after the workflows are green.
+4. Make the tag: `git tag v<version>`, then `git push origin v<version>`. The workflow `installer` builds and tests the installer again, then makes the GitHub release with `JJJ-Scan-Bridge-Setup.exe` and its SHA-256. The link *releases/latest/download/JJJ-Scan-Bridge-Setup.exe* then gives the new version.
+5. The zip file is still there for `setup.cmd`: `npm run zip`, or **Code → Download ZIP** on GitHub.
 
 `setup.cmd`, `start-scan-bridge.cmd` and `setup/get-node.ps1` must keep Windows line ends (CRLF). `.gitattributes` and a test keep them.
 
@@ -320,7 +364,8 @@ Contributions are welcome through a fork and a pull request. [CONTRIBUTING.md](C
 
 - A system tray icon. The status page and **Check status** show the same facts today.
 - A Windows service for all users of a PC. Today the install is for each Windows user.
-- An installer file (`.msi` or `.exe`) and a code signature.
+- A code signature for the installer. It needs a code-signing certificate. Without it, Windows SmartScreen asks before the first run.
+- An installer for Windows on ARM with a native Node.js. Today the x64 installer runs there with the x64 emulation of Windows.
 - Other scanner drivers than NAPS2.
 - The `--pagesize` values and the portable zip name of NAPS2 are not confirmed on a scanner PC (see *Confirm on the scanner PC*, steps 15 and 17).
 

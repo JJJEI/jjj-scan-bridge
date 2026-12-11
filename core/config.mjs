@@ -3,7 +3,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { posix, win32 } from "node:path";
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.3.1";
 /** The protocol the web app speaks (src/lib/scanner.js BRIDGE_PROTOCOL). Change both together. */
 export const PROTOCOL = 1;
 export const SOURCES = ["feeder", "duplex", "glass"];
