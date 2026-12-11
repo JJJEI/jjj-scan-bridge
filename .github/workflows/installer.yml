@@ -1,12 +1,15 @@
 # Builds the Windows installer (Inno Setup, installer/jjj-scan-bridge.iss) and tests it on Windows:
 # a silent install, the status page, the start at sign-in, an update while the bridge is on, the uninstall.
-# A tag v<version> (the version in package.json) also attaches the installer to a GitHub release. The README links to
+# A tag v<version> (the version in package.json) also attaches the installer to a GitHub release: a tag that is pushed,
+# or a release that a person publishes on GitHub (Releases > Draft a new release). The README links to
 # https://github.com/JJJEI/jjj-scan-bridge/releases/latest/download/JJJ-Scan-Bridge-Setup.exe
 name: installer
 on:
   push:
     branches: [main]
     tags: ["v*"]
+  release:
+    types: [published]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -88,4 +91,9 @@ jobs:
             "2. If Windows shows \"Windows protected your PC\", select More info, then Run anyway. The installer has no code signature." \
             "3. Follow the steps. No administrator rights are necessary." "" \
             "The changes are in CHANGELOG.md. To check the download, compare its SHA-256 with JJJ-Scan-Bridge-Setup.exe.sha256." > notes.md
-          gh release create "$GITHUB_REF_NAME" dist/JJJ-Scan-Bridge-Setup.exe dist/JJJ-Scan-Bridge-Setup.exe.sha256 --title "JJJ Scan Bridge $v" --notes-file notes.md
+          # A release that a person published on GitHub is there already: it gets the files, and its text stays.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/JJJ-Scan-Bridge-Setup.exe dist/JJJ-Scan-Bridge-Setup.exe.sha256 --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/JJJ-Scan-Bridge-Setup.exe dist/JJJ-Scan-Bridge-Setup.exe.sha256 --title "JJJ Scan Bridge $v" --notes-file notes.md
+          fi

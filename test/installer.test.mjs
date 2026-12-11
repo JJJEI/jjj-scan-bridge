@@ -79,6 +79,9 @@ test("the workflow builds the file that the README links to, and attaches it to 
   assert.equal(name, "JJJ-Scan-Bridge-Setup.exe");
   assert.ok(FLOW.includes(`dist\\${name}`), "the workflow tests the built file");
   assert.match(FLOW, /gh release create/);
+  // a release that a person publishes on GitHub gets the files too
+  assert.match(FLOW, /release:\s*\n\s*types: \[published\]/);
+  assert.match(FLOW, /gh release upload "\$GITHUB_REF_NAME" .*--clobber/);
   assert.ok(read("README.md").includes(`https://github.com/JJJEI/jjj-scan-bridge/releases/latest/download/${name}`), "the download link in the README");
   // the tag must be the version of package.json
   assert.match(FLOW, /refs\/tags\/v/);
