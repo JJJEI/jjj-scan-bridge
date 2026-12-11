@@ -1,0 +1,91 @@
+# Builds the Windows installer (Inno Setup, installer/jjj-scan-bridge.iss) and tests it on Windows:
+# a silent install, the status page, the start at sign-in, an update while the bridge is on, the uninstall.
+# A tag v<version> (the version in package.json) also attaches the installer to a GitHub release. The README links to
+# https://github.com/JJJEI/jjj-scan-bridge/releases/latest/download/JJJ-Scan-Bridge-Setup.exe
+name: installer
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    name: build and test the installer (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: the version (a tag must be v + the version in package.json)
+        id: version
+        shell: pwsh
+        run: |
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF -like 'refs/tags/v*' -and $env:GITHUB_REF_NAME -ne "v$v") { throw "The tag $env:GITHUB_REF_NAME is not v$v (package.json)." }
+          "version=$v" >> $env:GITHUB_OUTPUT
+      - name: the portable Node.js for the installer (get-node.ps1 checks the SHA-256 and runs it)
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File setup\get-node.ps1 -Dest "$pwd\build\deps"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: build the installer with Inno Setup 6
+        shell: pwsh
+        run: |
+          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+            $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          }
+          & $iscc.FullName "/DAppVersion=${{ steps.version.outputs.version }}" "/DNodeDir=$pwd\build\deps\node" installer\jjj-scan-bridge.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $hash = (Get-FileHash dist\JJJ-Scan-Bridge-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          Set-Content -NoNewline -Path dist\JJJ-Scan-Bridge-Setup.exe.sha256 -Value "$hash  JJJ-Scan-Bridge-Setup.exe"
+          Get-ChildItem dist | Format-Table Name, Length
+      - name: install, update and uninstall with the installer (silent, the simulated scanner)
+        run: node test/installer.e2e.mjs dist\JJJ-Scan-Bridge-Setup.exe
+      - name: keep the logs of a failed test
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-logs
+          path: ${{ runner.temp }}/jjj-installer-logs/
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JJJ-Scan-Bridge-Setup
+          path: dist/
+          if-no-files-found: error
+  release:
+    # Only for a tag: the release gets the tested installer and its SHA-256.
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: JJJ-Scan-Bridge-Setup
+          path: dist
+      - name: the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          printf '%s\n' \
+            "JJJ Scan Bridge $v for Windows 10 and 11." "" \
+            "1. Download JJJ-Scan-Bridge-Setup.exe and open it." \
+            "2. If Windows shows \"Windows protected your PC\", select More info, then Run anyway. The installer has no code signature." \
+            "3. Follow the steps. No administrator rights are necessary." "" \
+            "The changes are in CHANGELOG.md. To check the download, compare its SHA-256 with JJJ-Scan-Bridge-Setup.exe.sha256." > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/JJJ-Scan-Bridge-Setup.exe dist/JJJ-Scan-Bridge-Setup.exe.sha256 --title "JJJ Scan Bridge $v" --notes-file notes.md
