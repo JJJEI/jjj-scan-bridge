@@ -87,9 +87,16 @@ setup.cmd uninstall --yes [--keep-settings]
 
 ### Update
 
-1. Download the new version and unpack it.
-2. Double-click `setup.cmd` in the new folder.
-3. Type `1` (**Install or update**). The settings and the logs stay.
+The installed copy cannot update itself. Its `setup.cmd` refuses with *This is the installed copy*. Always start the update from the folder of the new version.
+
+1. On GitHub, select **Code**, then **Download ZIP**. Unpack the zip file to a new folder, for example your Downloads folder.
+2. Double-click `setup.cmd` in that new folder.
+3. Type `1` (**Install or update**). The settings, the logs and the portable Node.js and NAPS2 stay.
+4. Type `2` (**Check status**). Expect *Installed: version* with the new version number, and *Bridge: ON*.
+5. Open `http://127.0.0.1:47826/`. Expect the new version at the top of the status page.
+6. In JJJ ERP, close the window **Scan from the scanner** and open it again. The web app reads the abilities of the bridge each time the window opens.
+
+Auto Scan needs version 0.3.0 or later. With an older bridge, the window in JJJ ERP shows Manual Scan only, with a note that gives these steps.
 
 ## The status page
 
@@ -304,6 +311,10 @@ JJJ ERP (`JJJEI/JJJEI-AUTOMATION`) holds the other side: `src/lib/scanner.js` an
 4. Make the zip file for the admins: `npm run zip`, or **Code → Download ZIP** on GitHub.
 
 `setup.cmd`, `start-scan-bridge.cmd` and `setup/get-node.ps1` must keep Windows line ends (CRLF). `.gitattributes` and a test keep them.
+
+## Contribute
+
+Contributions are welcome through a fork and a pull request. [CONTRIBUTING.md](CONTRIBUTING.md) gives the steps and the checks.
 
 ## Not done — to confirm
 
