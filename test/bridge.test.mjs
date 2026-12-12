@@ -12,6 +12,7 @@ import { esc } from "../core/page.mjs";
 import { createBridge, direct } from "../core/server.mjs";
 import { simulatedDriver } from "../core/simulated.mjs";
 import { dayOf, prune } from "../core/backup.mjs";
+import { mayBeCut, pageSizeMm, paperSize, pictureSize, sizeText } from "../core/imagesize.mjs";
 
 const ORIGIN = "https://jjj-automations.base44.app";
 /** A bridge on a free port with its own temporary folder. */
@@ -93,7 +94,9 @@ test("the status page: the address in the browser of this PC shows that the brid
   assert.match(html, /JJJ Scan Bridge \d+\.\d+\.\d+/);
   assert.match(html, /The bridge is on and ready/);
   assert.match(html, /Simulated scanner/);
-  assert.match(html, /<td>Feeder<\/td><td>Grey<\/td><td>2<\/td><td>Done<\/td>/, "the last scan: names, never codes");
+  assert.match(html, /<td>Feeder<\/td><td>Grey<\/td><td>2<\/td><td>1: 210\.1 x 296\.9 mm<br>2: 210\.1 x 296\.9 mm<\/td><td>Done<\/td>/, "the last scan: names, never codes, and the size on paper of each page");
+  assert.match(html, /Size on paper: the size of each page in millimetres/);
+  assert.doesNotMatch(html, /may be cut/, "the simulated scanner sends no page size");
   assert.match(html, /scan [0-9a-f]{8}: done, 2 page\(s\)/, "the log lines");
   assert.match(html, /C:\\bridge\\config\.json/);
   assert.doesNotMatch(html, /<script/i, "no script on the page");
@@ -315,7 +318,7 @@ test("the log names the scan and the page count, never a file", async (t) => {
   const { post, done, lines, tmp } = await bridgeFor(t);
   await done((await post({})).body.id);
   assert.ok(lines.some((l) => /started \(Simulated scanner, feeder, color\)/.test(l)));
-  assert.ok(lines.some((l) => /done, 2 page\(s\)/.test(l)));
+  assert.ok(lines.some((l) => /done, 2 page\(s\): 210\.1 x 296\.9 mm; 210\.1 x 296\.9 mm$/.test(l)), "the size on paper of each page");
   assert.ok(lines.every((l) => !l.includes(tmp)));
 });
 
@@ -460,4 +463,36 @@ test("backup settings: a folder is necessary when it is on; keepDays is a whole 
   assert.throws(() => loadConfig({ over: { backup: { keepDays: 0 } } }), /keepDays/);
   assert.equal(loadConfig({ over: { backup: { enabled: true, folder: "C:\\Scans" } } }).backup.enabled, true);
   assert.throws(() => loadConfig({ over: { wait: { minutes: 0 } } }), /wait.minutes/);
+});
+
+test("the size on paper: from the header of a JPEG or a PNG; NAPS2's page sizes; 'may be cut'", () => {
+  const u16 = (v) => [(v >> 8) & 255, v & 255], u32 = (v) => [(v >>> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255];
+  // a JPEG with an EXIF block first, then JFIF at 300 dpi, then SOF2 (progressive)
+  const exif = [0xff, 0xe1, 0, 8, 0x45, 0x78, 0x69, 0x66, 0, 0];
+  const jfif = (unit, d) => [0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, unit, ...u16(d), ...u16(d), 0, 0];
+  const sof = (w, h) => [0xff, 0xc2, 0, 11, 8, ...u16(h), ...u16(w), 1, 1, 0x11, 0];
+  const jpg = Buffer.from([0xff, 0xd8, ...exif, ...jfif(1, 300), ...sof(2550, 4650)]);
+  assert.deepEqual(pictureSize(jpg), { width: 2550, height: 4650, dpiX: 300, dpiY: 300 });
+  assert.deepEqual(paperSize(jpg), { widthMm: 215.9, heightMm: 393.7 });
+  // dots per centimetre; no resolution: the dpi of the settings
+  assert.deepEqual(paperSize(Buffer.from([0xff, 0xd8, ...jfif(2, 118), ...sof(945, 1417)])), { widthMm: 80.1, heightMm: 120.1 }, "118 dots per cm = 299.7 dpi");
+  assert.deepEqual(paperSize(Buffer.from([0xff, 0xd8, ...jfif(0, 1), ...sof(945, 1417)]), 300), { widthMm: 80, heightMm: 120 });
+  assert.deepEqual(paperSize(Buffer.from([0xff, 0xd8, ...jfif(0, 1), ...sof(945, 1417)]), 200), { widthMm: 120, heightMm: 180 });
+  // a PNG with pHYs (11811 dots per metre = 300 dpi)
+  const chunk = (type, data) => [...u32(data.length), ...Buffer.from(type), ...data, 0, 0, 0, 0];
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...chunk("IHDR", [...u32(1181), ...u32(1772), 8, 2, 0, 0, 0]), ...chunk("pHYs", [...u32(11811), ...u32(11811), 1]), ...chunk("IEND", [])]);
+  assert.deepEqual(paperSize(png), { widthMm: 100, heightMm: 150 });
+  // not a picture, a cut file: null, never an error
+  for (const b of [Buffer.from("%PDF-1.7 and more text here"), Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 200, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]), null]) assert.equal(paperSize(b), null);
+  assert.equal(sizeText(null), "not known");
+  assert.equal(sizeText({ widthMm: 80, heightMm: 120.04 }), "80.0 x 120.0 mm");
+  // the page sizes that NAPS2 takes (PageSize.Parse), and no other
+  assert.deepEqual(pageSizeMm("Letter"), { widthMm: 215.9, heightMm: 279.4 });
+  assert.deepEqual(pageSizeMm("215.9x393.7mm"), { widthMm: 215.9, heightMm: 393.7 });
+  assert.deepEqual(pageSizeMm("8.5x14 in"), { widthMm: 215.9, heightMm: 355.6 });
+  for (const bad of ["auto", "215.9 x 393.7mm", "215.9x393.7MM", "215.9x393.7", "", null]) assert.equal(pageSizeMm(bad), null, String(bad));
+  // may be cut: as long as the page size (1 % less is still as long); no page size: never
+  assert.equal(mayBeCut({ heightMm: 277 }, pageSizeMm("letter")), true);
+  assert.equal(mayBeCut({ heightMm: 250 }, pageSizeMm("letter")), false);
+  assert.equal(mayBeCut({ heightMm: 900 }, null), false);
 });

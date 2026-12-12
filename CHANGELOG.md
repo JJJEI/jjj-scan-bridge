@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.4.0 — 2026-12-12
+
+Long receipts were cut at the bottom, and small ones had blank space. The cause is at scan time: with WIA, NAPS2 scans a
+fixed page (Letter or A4). The web app can cut blank space off, but it cannot bring back a part that the scanner cut off.
+
+- **The receipt settings.** *Check or install dependencies* (and `setup.cmd deps --install`, which the installer runs)
+  now does this, and asks first in the menu:
+  1. An Epson DS scanner that TWAIN lists: the bridge scans with TWAIN (Epson Scan 2). The user guide of the Epson DS
+     scanners says not to use WIA.
+  2. With it, the page is `215.9x393.7mm`, the longest receipt of the Epson DS-410.
+  3. The NAPS2 profile **JJJ Receipts** with **Auto-crop** (NAPS2 8.5 or later): NAPS2 cuts each page to the paper.
+     The setup writes it in the profiles file of NAPS2 (`Data\profiles.xml` of the portable NAPS2, else
+     `%APPDATA%\NAPS2\profiles.xml`). Other profiles stay; the file before the first change stays beside it
+     (`profiles.xml.before-jjj`). The options that the bridge sends (driver, scanner, paper source, dpi, colour, page
+     size) still win over the profile.
+  A page size or a profile that the admin set stays as it is. `setup.cmd receipts` does the receipt settings only.
+- **The size on paper.** The status page and the log show the width and the length of each page in millimetres. A page
+  as long as the page size is marked *may be cut*: measure the paper. The protocol does not change.
+- **A scan without the profile.** When NAPS2 has no profile of the settings (a new portable NAPS2 has an empty `Data`
+  folder), the bridge scans again without it and writes an error line in the log that says how to make it again.
+- **The driver in the settings**: menu 7, item 6, or `setup.cmd settings --driver wia|twain`. The status page shows the
+  page size and the profile.
+- The sample pages of the simulated scanner say their resolution (100 dpi): the status page shows them as A4.
+- Corrected: NAPS2 has no page size `auto`. The README said so before.
+
 ## 0.3.1 — 2026-12-11
 
 - **A Windows installer.** `JJJ-Scan-Bridge-Setup.exe`, on the page of each release. Open it and follow the steps: the paper sources of the scanner, the portable NAPS2 (a check box), then Finish. It brings its own portable Node.js: the PC needs no Node.js before. One Windows user, no administrator rights.

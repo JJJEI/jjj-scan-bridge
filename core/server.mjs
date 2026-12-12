@@ -30,6 +30,7 @@ import { COLORS, FEATURES, PROTOCOL, SOURCES, VERSION } from "./config.mjs";
 import { prune, savePages } from "./backup.mjs";
 import { naps2Driver } from "./naps2.mjs";
 import { simulatedDriver } from "./simulated.mjs";
+import { mayBeCut, pageSizeMm, paperSize, sizeText } from "./imagesize.mjs";
 import { stamp } from "./log.mjs";
 import { statusPage } from "./page.mjs";
 
@@ -166,7 +167,8 @@ export function createBridge({ config, driver = driverOf(config), log = () => {}
     history.unshift(note);
     if (history.length > 10) history.pop();
     log(`scan ${job.id.slice(0, 8)}: ${wait ? "Auto Scan, waiting for paper" : "started"} (${device}, ${source}, ${color})`);
-    const scanOnce = () => driver.scan({ device, source, color, dir: job.dir, signal: job.abort.signal });
+    const say = (text) => log(`scan ${job.id.slice(0, 8)}: ${text}`);
+    const scanOnce = () => driver.scan({ device, source, color, dir: job.dir, signal: job.abort.signal, say });
     job.settled = (async () => {
       try {
         if (wait) await waitAndScan(job, note, scanOnce, device); else await scanOnce();
@@ -174,8 +176,10 @@ export function createBridge({ config, driver = driverOf(config), log = () => {}
         const pages = await pagesOf(job.dir);
         if (!pages.length) throw new BridgeError("no_pages", source === "glass" ? "The scanner gave no page. Put the page on the glass, then scan again." : offered.includes("glass") ? "The scanner gave no pages. Put the paper in the feeder, or select Flatbed, then scan again." : "The scanner gave no pages. Put the paper in the feeder, then scan again.");
         if (pages.length > config.maxPages) throw new BridgeError("too_many_pages", `The scan has ${pages.length} pages. One scan takes ${config.maxPages} pages at most. Scan a smaller stack.`);
-        job.pages = pages; job.state = "done";
-        log(`scan ${job.id.slice(0, 8)}: done, ${pages.length} page(s)`);
+        const sizes = await sizesOf(job.dir, pages);
+        if (job.state !== "scanning") return; // cancelled meanwhile
+        job.pages = pages; job.state = "done"; note.sizes = sizes;
+        log(`scan ${job.id.slice(0, 8)}: done, ${pages.length} page(s)${sizes.length ? `: ${sizes.map((z) => `${z.text}${z.cut ? " (may be cut)" : ""}`).join("; ")}` : ""}`);
         await backup(job);
       } catch (e) {
         if (!LIVE.has(job.state)) return;
@@ -191,6 +195,19 @@ export function createBridge({ config, driver = driverOf(config), log = () => {}
     return job;
   };
 
+  /**
+   * The size on paper of each page, for the status page and the log (never for the web app: the protocol stays).
+   * cut: the page is as long as the page size of the settings, so the paper can be longer.
+   */
+  const sizesOf = async (dir, pages) => {
+    const page = config.driver === "naps2" ? pageSizeMm(config.naps2?.pageSize) : null, out = [];
+    for (const p of pages.slice(0, 20)) {
+      const size = /^image\/(jpeg|png)$/.test(p.type) ? paperSize(await readFile(join(dir, p.file)).catch(() => null), config.naps2?.dpi || 300) : null;
+      out.push({ n: p.n, text: sizeText(size), cut: mayBeCut(size, page) });
+    }
+    return out;
+  };
+
   const health = () => ({ ok: true, name: NAME, version: VERSION, protocol: PROTOCOL, pid: process.pid, port, driver: driver.name, started_at: new Date(startedAt).toISOString(), home: info.home || "", config_file: info.configFile || "", log_file: journal?.file || "" });
   /** What the status page shows. A driver that cannot list the scanners is a line on the page, not an error page. */
   const pageView = async () => {
@@ -199,7 +216,7 @@ export function createBridge({ config, driver = driverOf(config), log = () => {}
     catch (e) { devicesError = e instanceof BridgeError ? e.message : "The bridge could not ask for the scanners. Look at the log lines below."; }
     let check = { ok: true, text: "" };
     try { check = (await driver.check?.()) || check; } catch { /* the page still shows */ }
-    return { name: NAME, version: VERSION, port, driver: driver.name, check, backup: config.backup, waitMinutes: config.wait.minutes, devices, devicesError, paper, sources: offered, origins: [...origins], startedAt: stamp(new Date(startedAt)), busy: running(), scans: history.map((h) => ({ ...h })), lines: (journal?.lines() || []).slice(-60), logFile: journal?.file || "", logProblem: journal?.problem() || "", configFile: info.configFile || "", refresh: 15 };
+    return { name: NAME, version: VERSION, port, driver: driver.name, check, backup: config.backup, waitMinutes: config.wait.minutes, devices, devicesError, paper, sources: offered, origins: [...origins], startedAt: stamp(new Date(startedAt)), busy: running(), scans: history.map((h) => ({ ...h })), lines: (journal?.lines() || []).slice(-60), logFile: journal?.file || "", logProblem: journal?.problem() || "", configFile: info.configFile || "", naps2: config.driver === "naps2" ? { pageSize: config.naps2.pageSize || "", profile: config.naps2.profile || "" } : null, refresh: 15 };
   };
 
   const readBody = (req) => new Promise((resolve, reject) => {

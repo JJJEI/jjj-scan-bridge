@@ -3,7 +3,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { posix, win32 } from "node:path";
 
-export const VERSION = "0.3.1";
+export const VERSION = "0.4.0";
 /** The protocol the web app speaks (src/lib/scanner.js BRIDGE_PROTOCOL). Change both together. */
 export const PROTOCOL = 1;
 export const SOURCES = ["feeder", "duplex", "glass"];
@@ -38,8 +38,8 @@ export const DEFAULTS = Object.freeze({
     dpi: 300,
     output: "page.jpg", // NAPS2 writes each page as its own picture in the folder of one scan
     sources: { feeder: "feeder", duplex: "duplex", glass: "glass" }, // the words NAPS2 takes for --source
-    pageSize: "", // NAPS2 --pagesize (for example "auto" where the scanner driver can find the size); empty: not sent
-    profile: "", // the name of a NAPS2 profile (made in the NAPS2 window, for example with Auto-crop) instead of --noprofile
+    pageSize: "", // NAPS2 --pagesize: a4, letter, legal, or width x length ("215.9x393.7mm", "8.5x14in"); empty: not sent
+    profile: "", // a NAPS2 profile instead of --noprofile: "JJJ Receipts" (Auto-crop), which the setup makes
     extraArgs: [],
   },
   paper: { enabled: true, timeoutSeconds: 5, command: "", commandArgs: [] }, // feeder check (Windows, WIA); empty command: PowerShell
