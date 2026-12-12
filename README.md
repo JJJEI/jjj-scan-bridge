@@ -196,7 +196,7 @@ JJJ ERP offers two triggers in its scanner window.
 - **Manual Scan**: the scan starts when the person selects **Scan**. This is the scan of version 0.2.0.
 - **Auto Scan**: the bridge waits until paper is in the feeder, then scans the whole stack. In Batch upload, the web app then waits again, so each stack fed becomes one record, until the person selects **Stop**.
 
-Auto Scan reads the feeder sensor through WIA (`paper`). A scanner whose sensor says nothing gets a scan try every `wait.tryEverySeconds`. The web app offers Auto Scan only when the status of the bridge lists the feature `wait`.
+Auto Scan reads the feeder sensor through WIA (`paper`). A scanner whose sensor says nothing gets a scan try every `wait.tryEverySeconds`. The hint of the window and the status page read the sensor at most once in 2 seconds; Auto Scan reads it every `wait.checkMs`. The web app offers Auto Scan only when the status of the bridge lists the feature `wait`.
 
 ## Blank space on long or small receipts
 

@@ -81,7 +81,8 @@ export function createBridge({ config, driver = driverOf(config), log = () => {}
   const origins = new Set(config.origins);
   const hosts = () => new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
   const view = (j) => ({ ok: true, id: j.id, state: j.state, pages: j.pages.map(({ n, name, type, size }) => ({ n, name, type, size })), code: j.code || "", error: j.error || "" });
-  const running = () => [...jobs.values()].some((j) => LIVE.has(j.state));
+  let starting = 0; // scans that passed the checks and have no job yet (a second request must see them as busy)
+  const running = () => starting > 0 || [...jobs.values()].some((j) => LIVE.has(j.state));
 
   const drop = async (job) => {
     jobs.delete(job.id);
@@ -96,10 +97,18 @@ export function createBridge({ config, driver = driverOf(config), log = () => {}
   let listed = { at: -Infinity, names: [] };
   const devicesNow = async () => { if (now() - listed.at > 10000) listed = { names: await driver.devices(), at: now() }; return listed.names; };
 
+  // The feeder sensor for the status and the status page: one read in 2 seconds (each read can start PowerShell). Auto Scan
+  // reads the sensor itself, with driver.paper, so that it always sees paper that was just put in.
+  let sensed = { at: -Infinity, device: "", value: "unknown" };
+  const paperNow = async (device) => {
+    if (sensed.device !== device || now() - sensed.at > 2000) sensed = { at: now(), device, value: await driver.paper(device) };
+    return sensed.value;
+  };
+
   const status = async () => {
     const devices = await devicesNow();
     const first = devices[0] || "";
-    return { ok: true, name: NAME, version: VERSION, protocol: PROTOCOL, driver: driver.name, devices, default_device: first, sources: offered, colors: COLORS, paper: first ? await driver.paper(first) : "unknown", busy: running(), jobs: jobs.size, features: FEATURES, wait_minutes: config.wait.minutes };
+    return { ok: true, name: NAME, version: VERSION, protocol: PROTOCOL, driver: driver.name, devices, default_device: first, sources: offered, colors: COLORS, paper: first ? await paperNow(first) : "unknown", busy: running(), jobs: jobs.size, features: FEATURES, wait_minutes: config.wait.minutes };
   };
 
   /** The local copy of one scan, when the admin turned it on. Never fails the scan. */
@@ -154,14 +163,18 @@ export function createBridge({ config, driver = driverOf(config), log = () => {}
     if (!offered.includes(source)) throw new BridgeError("bad_request", "This scanner does not have this paper source. Select another paper source.");
     if (!COLORS.includes(color)) throw new BridgeError("bad_request", `Colour must be one of: ${COLORS.join(", ")}.`);
     if (running()) throw new BridgeError("busy", "The scanner is busy with another scan. Wait until it is done, then scan again.", 409);
-    const devices = await devicesNow();
-    if (!devices.length) throw new BridgeError("no_scanner", "No scanner was found. Turn the scanner on, connect it to this PC, then try again.", 503);
-    const device = String(body.device || devices[0]);
-    if (!devices.includes(device)) throw new BridgeError("no_scanner", `The scanner "${device.slice(0, 80)}" is not connected to this PC. Select a scanner from the list.`, 404);
-    if (running()) throw new BridgeError("busy", "The scanner is busy with another scan. Wait until it is done, then scan again.", 409);
-    const wait = body.wait === true;
-    const job = { id: randomUUID(), state: wait ? "waiting" : "scanning", dir: await mkdtemp(join(tmp, "jjj-scan-")), pages: [], code: "", error: "", at: now(), abort: new AbortController() };
-    jobs.set(job.id, job);
+    // Hold the scanner from here to the moment the job is in `jobs`: the awaits below must not let a second scan in.
+    starting += 1;
+    let device, wait, job;
+    try {
+      const devices = await devicesNow();
+      if (!devices.length) throw new BridgeError("no_scanner", "No scanner was found. Turn the scanner on, connect it to this PC, then try again.", 503);
+      device = String(body.device || devices[0]);
+      if (!devices.includes(device)) throw new BridgeError("no_scanner", `The scanner "${device.slice(0, 80)}" is not connected to this PC. Select a scanner from the list.`, 404);
+      wait = body.wait === true;
+      job = { id: randomUUID(), state: wait ? "waiting" : "scanning", dir: await mkdtemp(join(tmp, "jjj-scan-")), pages: [], code: "", error: "", at: now(), abort: new AbortController() };
+      jobs.set(job.id, job);
+    } finally { starting -= 1; }
     const note = { at: stamp(new Date(now())), device, source, color, pages: 0, state: job.state, auto: wait, error: "" };
     history.unshift(note);
     if (history.length > 10) history.pop();
@@ -195,7 +208,7 @@ export function createBridge({ config, driver = driverOf(config), log = () => {}
   /** What the status page shows. A driver that cannot list the scanners is a line on the page, not an error page. */
   const pageView = async () => {
     let devices = [], devicesError = "", paper = "unknown";
-    try { devices = await devicesNow(); if (devices[0]) paper = await driver.paper(devices[0]); }
+    try { devices = await devicesNow(); if (devices[0]) paper = await paperNow(devices[0]); }
     catch (e) { devicesError = e instanceof BridgeError ? e.message : "The bridge could not ask for the scanners. Look at the log lines below."; }
     let check = { ok: true, text: "" };
     try { check = (await driver.check?.()) || check; } catch { /* the page still shows */ }

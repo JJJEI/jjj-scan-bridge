@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.2 — 2026-12-12
+
+From a review of the code. No change for the web app: the protocol number stays 1, and `features` is the same.
+
+- **One scan at a time, for sure.** Two requests to start a scan that came at the same moment could both pass the busy check, because the bridge asks for the list of scanners before it makes the job. The second one now gets `409 busy`.
+- **Fewer reads of the feeder sensor.** The status of the bridge and the status page read the sensor (a PowerShell run) at most once in 2 seconds. Before, each call read it. Auto Scan still reads it every `wait.checkMs`, so it sees paper at once. The bridge also reads `feeder-status.ps1` once, not at each read.
+- **Tests.** The test for Manual Scan and `wait: "yes"` used a scanner that was done in 5 ms and failed when the scan ended before the second request. New tests for two scans at the same moment and for the sensor reads.
+
 ## 0.3.1 — 2026-12-11
 
 - **A Windows installer.** `JJJ-Scan-Bridge-Setup.exe`, on the page of each release. Open it and follow the steps: the paper sources of the scanner, the portable NAPS2 (a check box), then Finish. It brings its own portable Node.js: the PC needs no Node.js before. One Windows user, no administrator rights.
