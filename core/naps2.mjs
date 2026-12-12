@@ -1,5 +1,5 @@
 // The NAPS2 scanner driver: it runs NAPS2's command-line program (NAPS2.Console.exe), which talks to the scanner
-// through WIA, the scanner layer of Windows. One process for one scan; the pages land in the folder of that scan.
+// through WIA (the scanner layer of Windows) or TWAIN (the driver of the scanner maker, for example Epson Scan 2). One process for one scan; the pages land in the folder of that scan.
 // The option names follow the NAPS2 command-line guide (naps2.com/doc/command-line). Each one can be changed in
 // config.json (naps2.*) without a code change: confirm them on the scanner PC (README, "Confirm on the scanner PC").
 import { spawn } from "node:child_process";
@@ -30,12 +30,13 @@ export function run(command, args, { signal, timeoutMs = 0, env } = {}) {
 }
 
 /** The NAPS2 options of one scan. */
-export function scanArgs(naps2, { device, source, color, dir }) {
+export function scanArgs(naps2, { device, source, color, dir, noProfile = false }) {
   return [
     ...(naps2.commandArgs || []),
     "-o", join(dir, naps2.output || "page.jpg"),
-    // A NAPS2 profile keeps settings that have no option of their own (Auto-crop, NAPS2 8.5 or later).
-    ...(naps2.profile ? ["--profile", naps2.profile] : ["--noprofile"]),
+    // A NAPS2 profile keeps settings that have no option of their own (Auto-crop, NAPS2 8.5 or later). The options
+    // below override the same settings of the profile (NAPS2 AutomatedScanning.SetProfileOverrides).
+    ...(naps2.profile && !noProfile ? ["--profile", naps2.profile] : ["--noprofile"]),
     "--driver", naps2.driver || "wia", "--device", device,
     "--source", naps2.sources?.[source] || source,
     "--dpi", String(naps2.dpi || 300), "--bitdepth", BIT_DEPTH[color] || "color",
@@ -48,6 +49,8 @@ export function scanArgs(naps2, { device, source, color, dir }) {
 /** The scanner names in the text that `--listdevices` prints: one name on each line. */
 export const parseDevices = (text) => [...new Set(String(text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean))];
 
+/** What NAPS2 says when --profile names no profile (ConsoleResources.ProfileUnavailableOrAmbiguous). */
+const NO_PROFILE = /profile is unavailable or ambiguous/i;
 const missing = (naps2) => new BridgeError("naps2_missing", `NAPS2 is not installed on this PC, or it is not at ${naps2.command}. Install NAPS2, or correct naps2.command in config.json.`, 503);
 /** The last lines NAPS2 printed, in one line, for the message of a scan that failed. */
 const tail = (r) => `${r.err}\n${r.out}`.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(-2).join(" ").slice(0, 300);
@@ -82,10 +85,18 @@ export function naps2Driver(config) {
         return ["ready", "empty"].includes(word) ? word : "unknown";
       } catch { return "unknown"; }
     },
-    async scan({ device, source, color, dir, signal }) {
-      let r;
-      try { r = await run(naps2.command, scanArgs(naps2, { device, source, color, dir }), { signal, timeoutMs: (config.scanTimeoutSeconds || 300) * 1000 }); }
-      catch (e) { if (e instanceof BridgeError) throw e; throw missing(naps2); }
+    /** `say(text)`: a line for the log (a scan without the profile). */
+    async scan({ device, source, color, dir, signal, say = () => {} }) {
+      const once = async (noProfile) => {
+        try { return await run(naps2.command, scanArgs(naps2, { device, source, color, dir, noProfile }), { signal, timeoutMs: (config.scanTimeoutSeconds || 300) * 1000 }); }
+        catch (e) { if (e instanceof BridgeError) throw e; throw missing(naps2); }
+      };
+      let r = await once(false);
+      // The profile is gone (for example a new portable NAPS2 has an empty Data folder): scan without it, and say so.
+      if (r.code !== 0 && naps2.profile && NO_PROFILE.test(`${r.err}\n${r.out}`)) {
+        say(`error: NAPS2 has no profile "${naps2.profile}", so this scan has no Auto-crop. Open setup.cmd and select Check or install dependencies: it makes the profile again.`);
+        r = await once(true);
+      }
       if (r.code !== 0) throw new BridgeError("scan_failed", `The scanner did not scan. NAPS2 said: ${tail(r) || `exit code ${r.code}`}`, 502);
     },
   };

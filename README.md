@@ -23,7 +23,7 @@ The bridge never talks to the internet. It holds no password and no key. It neve
 
 - Windows 10 or 11 (64-bit).
 - Node.js 20 or later. The installer brings a portable copy. Without the installer, `setup.cmd` offers a portable copy from nodejs.org.
-- NAPS2 7 or later (8.5 or later for Auto-crop). The setup program offers a portable copy from GitHub.
+- NAPS2 7 or later (8.5 or later for Auto-crop, which the receipt settings use). The setup program offers a portable copy from GitHub.
 - The driver of the scanner from its maker (Epson DS-410: *Epson Scan 2*). You install this one yourself.
 - Chrome or Edge.
 
@@ -87,11 +87,11 @@ The setup does not use `winget`. A step is done only when its check passes: the 
 | --- | --- | --- |
 | 1 | Install or update | Copies the program to the PC, saves the start at sign-in, and starts the bridge. An update keeps the settings and the logs. |
 | 2 | Check status | Shows if the bridge is installed and on, its address, the start at sign-in, Node.js, NAPS2, the scanners and the last log line. |
-| 3 | Check or install dependencies | Looks for Node.js, NAPS2 and the scanner. Offers to download a portable NAPS2 (SHA-256 checked, run once before it is used). Offers to change to the driver (WIA or TWAIN) that lists the scanner. |
+| 3 | Check or install dependencies | Looks for Node.js, NAPS2 and the scanner. Offers to download a portable NAPS2 (SHA-256 checked, run once before it is used). Offers to change to the driver (WIA or TWAIN) that lists the scanner. Offers the receipt settings (see *Long and small receipts*). |
 | 4 | Check logs | Shows the last 40 lines of the log. Lines with an error are red. |
 | 5 | Start or stop the bridge | Starts the bridge without a window, or stops it. |
 | 6 | Uninstall | Stops the bridge, removes the start at sign-in, the program and the portable copies. You can keep the settings and the logs. |
-| 7 | Settings | The copy of the scans on this PC (on or off, the folder, the days), the page size and the profile for NAPS2, how long Auto Scan waits. A bridge that is on starts again with the new settings. |
+| 7 | Settings | The copy of the scans on this PC (on or off, the folder, the days), the page size and the profile for NAPS2, how long Auto Scan waits, the scanner driver (WIA or TWAIN). A bridge that is on starts again with the new settings. |
 | 0 | Exit | Closes the menu. The bridge stays on. |
 
 To open the menu again after the install, select **Start > JJJ Scan Bridge > Setup menu** (after the installer), or open `setup.cmd` in the installed copy:
@@ -102,8 +102,11 @@ For a script, each task has a word. The exit code is 0 when the task is done.
 ```
 setup.cmd install [--sources feeder,duplex] [--no-start] [--no-autostart]
 setup.cmd status            exit code 0: installed and on
-setup.cmd deps [--install]  --install: download the portable NAPS2 and save the corrections without a question
-setup.cmd settings [--backup on|off] [--backup-folder <folder>] [--keep-days 30] [--page-size <size>|none] [--profile <name>|none] [--wait-minutes 30]
+setup.cmd deps [--install]  --install: download the portable NAPS2 and save the corrections without a question,
+                            the receipt settings included
+setup.cmd receipts          the receipt settings only (see Long and small receipts)
+setup.cmd settings [--backup on|off] [--backup-folder <folder>] [--keep-days 30] [--page-size <size>|none] [--profile <name>|none]
+                   [--driver wia|twain] [--wait-minutes 30]
 setup.cmd logs [--lines 40]
 setup.cmd start | stop
 setup.cmd uninstall --yes [--keep-settings]
@@ -166,13 +169,13 @@ To change another one, edit `config.json` (see `config.example.json`), then stop
 | `logFile` | empty | Another place for the log. Empty: the log folder of the installed bridge. |
 | `logMaxBytes` | `1000000` | The size at which a new log file starts. |
 | `naps2.command` | `C:\Program Files\NAPS2\NAPS2.Console.exe` | Where NAPS2's command-line program is. |
-| `naps2.driver` | `wia` | The NAPS2 driver (`wia` or `twain`). |
+| `naps2.driver` | `wia` | The NAPS2 driver (`wia` or `twain`). The receipt settings use `twain` for an Epson DS scanner. |
 | `naps2.device` | empty | The scanner to offer first. Empty: the first scanner that NAPS2 lists. |
 | `naps2.dpi` | `300` | The resolution. |
 | `naps2.output` | `page.jpg` | The file name NAPS2 gets. Each page is one picture in the folder of the scan. |
 | `naps2.sources` | `feeder`, `duplex`, `glass` | The word NAPS2 takes for each paper source (`--source`). |
-| `naps2.pageSize` | empty | The page size NAPS2 gives the scanner (`--pagesize`). Empty: no option; the scanner decides. Confirm a value on the scanner PC. |
-| `naps2.profile` | empty | A NAPS2 profile name (`--profile`) instead of `--noprofile`. Make the profile in the NAPS2 window, for example with **Auto-crop** (NAPS2 8.5 or later). |
+| `naps2.pageSize` | empty | The page size NAPS2 gives the scanner (`--pagesize`): `a4`, `letter`, `legal`, or width x length, for example `215.9x393.7mm` or `8.5x14in`. Empty: no option. The receipt settings use `215.9x393.7mm` for an Epson DS scanner. |
+| `naps2.profile` | empty | A NAPS2 profile name (`--profile`) instead of `--noprofile`. The receipt settings make and use **JJJ Receipts** (Auto-crop, NAPS2 8.5 or later). The options of the bridge win over the same settings of the profile. |
 | `naps2.extraArgs` | none | More NAPS2 options, added at the end. |
 | `paper.enabled` | `true` | Ask Windows (WIA) if paper is in the feeder. The window then shows a hint, and Auto Scan waits for it. It never blocks a Manual Scan. |
 | `wait.minutes` | `30` | Auto Scan: how long a scan waits for paper. Then the wait ends (`wait_timeout`). |
@@ -189,6 +192,12 @@ The bridge starts NAPS2 like this for one scan:
 NAPS2.Console.exe -o <folder of the scan>\page.jpg --noprofile --driver wia --device "<scanner>" --source feeder --dpi 300 --bitdepth color --force
 ```
 
+With the receipt settings (an Epson DS scanner):
+
+```
+NAPS2.Console.exe -o <folder of the scan>\page.jpg --profile "JJJ Receipts" --driver twain --device "EPSON DS-410" --source feeder --dpi 300 --bitdepth color --pagesize 215.9x393.7mm --force
+```
+
 ## Manual Scan and Auto Scan
 
 JJJ ERP offers two triggers in its scanner window.
@@ -198,14 +207,29 @@ JJJ ERP offers two triggers in its scanner window.
 
 Auto Scan reads the feeder sensor through WIA (`paper`). A scanner whose sensor says nothing gets a scan try every `wait.tryEverySeconds`. The web app offers Auto Scan only when the status of the bridge lists the feature `wait`.
 
-## Blank space on long or small receipts
+## Long and small receipts
 
-A receipt that is longer or smaller than the page size can come with blank space. JJJ ERP cuts plain borders off each page before the upload. On the scanner PC, these settings can make the page fit the paper at the start:
+The scanner decides the size of each page, before JJJ ERP gets it. With WIA, NAPS2 scans a fixed page (Letter or A4):
 
-1. `naps2.pageSize`: a page size that the scanner driver can measure (for example `auto`, where NAPS2 and the driver take it).
-2. `naps2.profile`: a NAPS2 profile with **Auto-crop** (NAPS2 8.5 or later).
+- A receipt longer than the page is cut at the bottom. JJJ ERP cannot bring the cut part back.
+- A receipt shorter than the page gets blank space. JJJ ERP can cut plain borders off (*Cut off the blank space*).
 
-Use the setup program, **Settings**, to set them. Confirm each one with a long receipt and a small one.
+The receipt settings scan the whole receipt at its own size. **Check or install dependencies** offers them (the
+installer and `setup.cmd deps --install` do them without a question; `setup.cmd receipts` does only them):
+
+1. An Epson DS scanner that TWAIN lists: the bridge scans with TWAIN (Epson Scan 2). The user guide of the Epson DS
+   scanners says not to use WIA.
+2. The page is `215.9x393.7mm`, the longest receipt of the Epson DS-410 (width 215.9 mm, length 393.7 mm).
+3. The NAPS2 profile **JJJ Receipts** has **Auto-crop** (NAPS2 8.5 or later). NAPS2 cuts each page to the paper, so a
+   short receipt gets no blank space.
+
+A page size or a profile that you set yourself stays as it is. Close the NAPS2 window before the setup changes the
+profile: an open NAPS2 window can save its own list over it.
+
+To check a scan, open the status page (`http://127.0.0.1:47826/`). **Last scans** shows the size on paper of each page,
+width x length in millimetres. Measure the receipt and compare. A page as long as the page size is marked **may be
+cut**: the paper can be longer. Set a longer page size (**Settings**, **Page size**), for example `215.9x600mm`. Epson
+lists long paper up to 3048 mm for one side at 300 dpi or less: confirm a longer length on your scanner.
 
 ## Try it without a scanner
 
@@ -256,9 +280,17 @@ Auto Scan, the page size and the copy (version 0.3.0):
 12. Select **Auto Scan** with an empty feeder. Put a stack in. Expect the scan to start by itself, after about 2 seconds.
 13. In Batch upload, feed 3 stacks one after the other. Expect 3 records. Select **Stop**. Expect the wait to end.
 14. Note if the status page says *Not known* for the paper. Auto Scan then tries a scan every 5 seconds: note if the scanner makes a noise at each try.
-15. Scan a long receipt and a small one. Note the blank space. Then try `naps2.pageSize` and `naps2.profile` (**Settings**), and note the result of each.
+15. Scan a long receipt and a small one. Note the blank space and the size on paper on the status page.
 16. Turn on **Copy of the scans** (**Settings**). Scan. Expect the pages in the folder, in a folder with today's date.
 17. Download the portable NAPS2 (**Check or install dependencies**). Note the name of the zip file it says.
+
+The receipt settings (version 0.4.0, an Epson DS scanner):
+
+18. Select **Check or install dependencies**, then **y** at *Use the receipt settings?*. Expect *TWAIN*, the page `215.9 x 393.7 mm` and the profile *JJJ Receipts*.
+19. Scan a receipt of about 300 mm. Expect the whole receipt, and its length on the status page within 5 mm of the paper.
+20. Scan a receipt of about 80 x 120 mm. Expect no blank space, and about 80 x 120 mm on the status page.
+21. Scan a full page (Letter or A4). Expect the whole page, without blank space below it.
+22. JJJ ERP: select the scanner again (the TWAIN name). Note if the name differs from the WIA name.
 
 When a check fails, change the setting. No code change is necessary.
 
@@ -272,6 +304,9 @@ When a check fails, change the setting. No code change is necessary.
 | The web app offers a paper source that the scanner does not have | `sources` (**Install or update** asks for it) |
 | Auto Scan does not start when paper goes in | `wait.tryEverySeconds`, or `paper.enabled` (the sensor answer) |
 | NAPS2 refuses `--pagesize` or `--profile` | `naps2.pageSize` or `naps2.profile`: empty |
+| A long receipt is still cut (*may be cut* on the status page) | `naps2.pageSize`: longer, for example `215.9x600mm` |
+| TWAIN does not scan, or shows a window of Epson Scan 2 | `naps2.driver`: `wia` (**Settings**, item 6), and tell us what happened |
+| A page is cut inside the paper (Auto-crop) | `naps2.profile`: none, then compare |
 
 ## Safety
 
@@ -370,7 +405,8 @@ Contributions are welcome through a fork and a pull request. [CONTRIBUTING.md](C
 - A code signature for the installer. It needs a code-signing certificate. Without it, Windows SmartScreen asks before the first run.
 - An installer for Windows on ARM with a native Node.js. Today the x64 installer runs there with the x64 emulation of Windows.
 - Other scanner drivers than NAPS2.
-- The `--pagesize` values and the portable zip name of NAPS2 are not confirmed on a scanner PC (see *Confirm on the scanner PC*, steps 15 and 17).
+- The receipt settings are not confirmed on an Epson DS-410 yet: TWAIN without the window of Epson Scan 2, the page `215.9x393.7mm`, and Auto-crop on long and small receipts (see *Confirm on the scanner PC*, steps 18 to 22). The profile format comes from the NAPS2 8.6.1 source code.
+- The portable zip name of NAPS2 is not confirmed on a scanner PC (step 17).
 
 ## Licence
 
