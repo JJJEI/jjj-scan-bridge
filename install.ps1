@@ -16,7 +16,7 @@
 # Read this file before you run it. It is short, and it changes nothing outside the folder of the bridge, the start at
 # sign-in of the user (HKCU Run) and a temporary folder.
 param(
-  [string]$Version = '',        # a release, for example 0.3.3 (default: the latest release)
+  [string]$Version = '',        # a release, for example 0.4.1 (default: the latest release)
   [string]$Ref = '',            # a branch or tag of the repository, for example main: NO SHA-256 check (a test of a change)
   [string]$From = '',           # a zip file or a folder of the bridge on this PC: no download (offline PC, tests)
   [string]$Sources = '',        # feeder,duplex,glass | feeder,duplex (a feeder only) | glass (a flatbed only)
@@ -76,7 +76,7 @@ function Install-JJJScanBridge {
         $v = ([string]$release.tag_name).TrimStart('v')
         $zipAsset = $release.assets | Where-Object { $_.name -eq "jjj-scan-bridge-$v.zip" } | Select-Object -First 1
         $sumAsset = $release.assets | Where-Object { $_.name -eq "jjj-scan-bridge-$v.zip.sha256" } | Select-Object -First 1
-        if (-not $zipAsset -or -not $sumAsset) { throw "The release $v has no jjj-scan-bridge-$v.zip with its .sha256 (releases before 0.3.3 have none). Use a newer release, or the installer .exe from https://github.com/$Repo/releases" }
+        if (-not $zipAsset -or -not $sumAsset) { throw "The release $v has no jjj-scan-bridge-$v.zip with its .sha256 (releases before 0.4.1 have none). Use a newer release, or the installer .exe from https://github.com/$Repo/releases" }
         $want = ([string](Invoke-WebRequest -Uri $sumAsset.browser_download_url @api).Content).Trim().Split()[0].ToLower()
         Say "Downloading $($zipAsset.name) ..."
         Invoke-WebRequest -Uri $zipAsset.browser_download_url -OutFile $zip @api

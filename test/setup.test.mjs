@@ -11,9 +11,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { VERSION } from "../core/config.mjs";
 import {
-  APP, FILES, NAPS2_RELEASE, NODE_SCRIPT, RUN_KEY, SOURCE, SetupError, autostart, context, dependencies, findFile, findNaps2,
-  health, inside, install, installNaps2, installedVersion, listScanners, logLines, pathsOf, pickNaps2, readSettings,
-  setAutostart, settings, start, startCommand, status, stop, uninstall, writeSettings,
+  APP, FILES, NAPS2_RELEASE, NODE_SCRIPT, RECEIPT_PAGE, RECEIPT_PROFILE, RUN_KEY, SOURCE, SetupError, applyReceipts, autostart,
+  context, dependencies, findFile, findNaps2, health, inside, install, installNaps2, installedVersion, isEpsonDs, listScanners,
+  logLines, naps2ProfilesFile, naps2Version, pathsOf, pickNaps2, readSettings, receiptPlan, setAutostart, settings, start,
+  startCommand, status, stop, uninstall, writeReceiptProfile, writeSettings,
 } from "../setup/lib.mjs";
 import { createHash } from "node:crypto";
 
@@ -371,14 +372,14 @@ test("files in folders: findFile looks 3 levels down; inside() knows a folder fr
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("settings: the copy of the scans, the page size, the profile and the Auto Scan wait, with and without the menu", async (t) => {
+test("settings: the copy of the scans, the page size, the profile, the driver and the Auto Scan wait, with and without the menu", async (t) => {
   const { home } = await ctxFor(t);
   const env = { JJJ_SCAN_BRIDGE_HOME: home, USERPROFILE: home };
   const backup = join(home, "copies");
-  const set = await runSetup(["settings", "--backup", "on", "--backup-folder", backup, "--keep-days", "14", "--page-size", "auto", "--profile", "JJJ receipts", "--wait-minutes", "20"], { env });
+  const set = await runSetup(["settings", "--backup", "on", "--backup-folder", backup, "--keep-days", "14", "--page-size", "215.9x393.7mm", "--profile", "JJJ Receipts", "--driver", "TWAIN", "--wait-minutes", "20"], { env });
   assert.equal(set.code, 0, set.err);
   assert.match(set.out, new RegExp(`Copy of the scans: on, ${backup.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")} \\(kept 14 days\\)`));
-  assert.match(set.out, /Page size for NAPS2: auto; NAPS2 profile: JJJ receipts/);
+  assert.match(set.out, /Scanner driver: TWAIN; page size for NAPS2: 215\.9x393\.7mm; NAPS2 profile: JJJ Receipts/);
   assert.match(set.out, /Auto Scan waits for paper: 20 minute/);
   const ctx = context({ env, platform: "linux" });
   assert.deepEqual(readSettings(ctx).backup, { enabled: true, folder: backup, keepDays: 14 });
@@ -390,9 +391,143 @@ test("settings: the copy of the scans, the page size, the profile and the Auto S
   const bad = await runSetup(["settings", "--keep-days", "0"], { env });
   assert.equal(bad.code, 1);
   assert.match(bad.err, /keepDays/);
-  // the menu: 7 Settings, 1 copy on (Enter: the folder before), 5 wait 45, 0 back, 0 exit
-  const menu = await runSetup([], { env, input: "7\n1\n\n5\n45\n0\n0\n" });
+  const badSize = await runSetup(["settings", "--page-size", "auto"], { env });
+  assert.deepEqual([badSize.code, /NAPS2 does not take the page size "auto"/.test(badSize.err)], [1, true]);
+  assert.equal(settings(ctx).naps2.pageSize, "", "a wrong page size changes nothing");
+  const badDriver = await runSetup(["settings", "--driver", "escl"], { env });
+  assert.deepEqual([badDriver.code, /--driver must be wia or twain/.test(badDriver.err)], [1, true]);
+  assert.equal(settings(ctx).naps2.driver, "twain", "a wrong driver changes nothing");
+  // the menu: 7 Settings, 1 copy on (Enter: the folder before), 5 wait 45, 6 driver wia, 0 back, 0 exit
+  const menu = await runSetup([], { env, input: "7\n1\n\n5\n45\n6\nwia\n0\n0\n" });
   assert.equal(menu.code, 0, menu.err);
-  assert.ok(menu.out.includes("7. Settings (copy of the scans, page size, Auto Scan)"));
-  assert.deepEqual([settings(ctx).backup.enabled, settings(ctx).wait.minutes], [true, 45]);
+  assert.ok(menu.out.includes("7. Settings (copy of the scans, page size, driver, Auto Scan)"));
+  assert.ok(menu.out.includes("6. Scanner driver: TWAIN (Epson DS scanners: TWAIN)"));
+  assert.deepEqual([settings(ctx).backup.enabled, settings(ctx).wait.minutes, settings(ctx).naps2.driver], [true, 45, "wia"]);
+});
+
+// ---- the receipt settings ----
+const FAKE_NAPS2 = fileURLToPath(new URL("./fixtures/fake-naps2.mjs", import.meta.url));
+/** The <ScanProfile> blocks of a profiles file, as { name, autoCrop, driver }. */
+const profilesIn = (file) => [...readFileSync(file, "utf8").matchAll(/<ScanProfile>([\s\S]*?)<\/ScanProfile>/g)].map(([, b]) => ({ name: b.match(/<DisplayName>(.*?)<\/DisplayName>/)?.[1], autoCrop: /<AutoCrop>true<\/AutoCrop>/.test(b), driver: b.match(/<DriverName>(.*?)<\/DriverName>/)?.[1] }));
+
+test("the receipt profile: NAPS2's own file format; other profiles stay; the file before stays beside it", (t) => {
+  const dir = mkdtempSync(join(os.tmpdir(), "naps2-profiles-")); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "Data", "profiles.xml");
+  // no file: a new one, as NAPS2 writes it (root ArrayOfScanProfile, one ScanProfile; NAPS2 ProfileManagerTests)
+  assert.deepEqual(writeReceiptProfile(file, "twain"), { file, changed: true });
+  const text = readFileSync(file, "utf8");
+  assert.match(text, /^<\?xml version="1\.0"\?>\n<ArrayOfScanProfile xmlns:xsi="http:\/\/www\.w3\.org\/2001\/XMLSchema-instance"/);
+  assert.match(text, /<Version>2<\/Version>/, "ScanProfile.CURRENT_VERSION: NAPS2 does not upgrade it");
+  assert.deepEqual(profilesIn(file), [{ name: RECEIPT_PROFILE, autoCrop: true, driver: "twain" }]);
+  assert.equal(existsSync(`${file}.before-jjj`), false, "there was no file before");
+  assert.deepEqual(writeReceiptProfile(file, "twain"), { file, changed: false }, "the second time: no change");
+
+  // a file of the person: their profiles stay, ours comes last; a BOM is no problem
+  const theirs = `﻿<?xml version="1.0" encoding="utf-8"?>\n<ArrayOfScanProfile xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n  <ScanProfile>\n    <Device>\n      <ID>{6BDD1FC6}\\0000</ID>\n      <Name>EPSON DS-410</Name>\n    </Device>\n    <DriverName>wia</DriverName>\n    <DisplayName>My scans</DisplayName>\n    <IsDefault>true</IsDefault>\n  </ScanProfile>\n</ArrayOfScanProfile>\n`;
+  writeFileSync(file, theirs);
+  writeReceiptProfile(file, "wia");
+  assert.deepEqual(profilesIn(file), [{ name: "My scans", autoCrop: false, driver: "wia" }, { name: RECEIPT_PROFILE, autoCrop: true, driver: "wia" }]);
+  assert.match(readFileSync(file, "utf8"), /<IsDefault>true<\/IsDefault>/, "the default profile of the person stays the default");
+  assert.equal(readFileSync(`${file}.before-jjj`, "utf8"), theirs.slice(1), "the file before the first change");
+  // ours again with another driver: replaced, not added; the copy of the first file stays
+  writeReceiptProfile(file, "twain");
+  assert.deepEqual(profilesIn(file).map((p) => [p.name, p.driver]), [["My scans", "wia"], [RECEIPT_PROFILE, "twain"]]);
+  assert.equal(readFileSync(`${file}.before-jjj`, "utf8"), theirs.slice(1));
+  // an empty list that NAPS2 wrote as <ArrayOfScanProfile ... />
+  writeFileSync(file, `<?xml version="1.0"?>\n<ArrayOfScanProfile xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" />\n`);
+  writeReceiptProfile(file);
+  assert.deepEqual(profilesIn(file).map((p) => p.name), [RECEIPT_PROFILE]);
+  // the very old form (NAPS2 4): never changed
+  writeFileSync(file, `<?xml version="1.0"?>\n<ArrayOfScanSettings></ArrayOfScanSettings>\n`);
+  assert.throws(() => writeReceiptProfile(file), (e) => e instanceof SetupError && /older form/.test(e.message));
+  assert.match(readFileSync(file, "utf8"), /ArrayOfScanSettings/);
+});
+
+test("the receipt profile: in Data\\ of the portable NAPS2, else in the NAPS2 folder of the Windows user", (t) => {
+  const dir = mkdtempSync(join(os.tmpdir(), "naps2-place-")); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const portable = join(dir, "deps", "naps2", "App", "NAPS2.Console.exe");
+  mkdirSync(join(dir, "deps", "naps2", "Data"), { recursive: true });
+  const ctx = context({ env: { APPDATA: join(dir, "Roaming") }, platform: "linux" });
+  assert.equal(naps2ProfilesFile(ctx, portable), join(dir, "deps", "naps2", "Data", "profiles.xml"));
+  assert.equal(naps2ProfilesFile(ctx, join(dir, "Program Files", "NAPS2", "NAPS2.Console.exe")), join(dir, "Roaming", "NAPS2", "profiles.xml"));
+  assert.equal(isEpsonDs("EPSON DS-410"), true);
+  assert.equal(isEpsonDs("TWAIN2 FreeImage Software Scanner"), false);
+  assert.equal(isEpsonDs("EPSON L3250 Series"), false, "a printer with a flatbed is not a DS scanner");
+});
+
+test("the receipt plan: an Epson DS scanner on TWAIN gets TWAIN, a receipt-long page and Auto-crop; the admin's choices stay", async (t) => {
+  const { ctx } = await ctxFor(t, {}, null);
+  const d = (twain, wia = twain) => ({ naps2: { ok: true, path: "/x/NAPS2.Console.exe" }, scanners: { wia: { names: wia, error: "" }, twain: { names: twain, error: "" } } });
+  let plan = receiptPlan(ctx, d(["EPSON DS-410"]));
+  assert.deepEqual([plan.driver, plan.pageSize, plan.profile], ["twain", RECEIPT_PAGE, RECEIPT_PROFILE]);
+  assert.deepEqual(plan.changes, [
+    "Scan with TWAIN (Epson Scan 2): EPSON DS-410. The user guide of the Epson DS scanners says not to use WIA.",
+    "Scan a page of 215.9 x 393.7 mm, the longest receipt of the scanner.",
+    `Use the NAPS2 profile "${RECEIPT_PROFILE}": NAPS2 cuts each page to the paper (Auto-crop).`,
+  ]);
+  // another scanner: Auto-crop only, the driver and the page size stay
+  plan = receiptPlan(ctx, d([], ["Canon DR-C225"]));
+  assert.deepEqual([plan.driver, plan.pageSize, plan.profile, plan.changes.length], ["", "", RECEIPT_PROFILE, 1]);
+  assert.match(plan.notes.join(" "), /TWAIN lists no Epson DS scanner/);
+  // the admin set a page size and their own profile: both stay, and the plan says so
+  writeSettings(ctx, { naps2: { driver: "twain", pageSize: "a4", profile: "My scans" } });
+  plan = receiptPlan(ctx, d(["EPSON DS-410"]));
+  assert.deepEqual([plan.driver, plan.pageSize, plan.profile, plan.changes], ["", "", "", []]);
+  assert.deepEqual(plan.notes, ["The page size stays a4: it was set in the settings.", 'The NAPS2 profile stays "My scans": it was set in the settings.']);
+  // no NAPS2, the simulated scanner: nothing
+  assert.deepEqual(receiptPlan(ctx, { naps2: { ok: false } }).changes, []);
+  assert.deepEqual(receiptPlan(ctx, { simulated: true, naps2: { ok: true } }).changes, []);
+});
+
+test("the receipt settings: the profile file, then the settings; an old NAPS2 is named; a run again changes nothing", async (t) => {
+  const { ctx } = await ctxFor(t, {}, null);
+  const dir = mkdtempSync(join(os.tmpdir(), "naps2-apply-")); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const exe = join(dir, "naps2", "App", "NAPS2.Console.exe");
+  mkdirSync(join(dir, "naps2", "Data"), { recursive: true });
+  let version = "NAPS2 8.6.1";
+  const { run, calls } = fakeRun((c, a) => (a.includes("--version") ? { err: version } : undefined));
+  const c = { ...ctx, run };
+  const d = { naps2: { ok: true, path: exe }, scanners: { wia: { names: ["EPSON DS-410"], error: "" }, twain: { names: ["EPSON DS-410"], error: "" } } };
+  const r = await applyReceipts(c, d);
+  assert.equal(r.profileFile, join(dir, "naps2", "Data", "profiles.xml"));
+  assert.deepEqual(profilesIn(r.profileFile), [{ name: RECEIPT_PROFILE, autoCrop: true, driver: "twain" }]);
+  assert.deepEqual(readSettings(ctx).naps2, { driver: "twain", pageSize: RECEIPT_PAGE, profile: RECEIPT_PROFILE });
+  assert.deepEqual(calls.map((x) => x.args), [["--version"]]);
+  assert.equal(r.version, "8.6.1");
+  assert.deepEqual(r.notes, []);
+  // again (a new portable NAPS2 has an empty Data folder): the profile is written again, the settings do not change
+  rmSync(r.profileFile);
+  const again = await applyReceipts(c, d);
+  assert.deepEqual([again.changes, existsSync(r.profileFile)], [[], true]);
+  // NAPS2 7: the profile is written, and the note says that Auto-crop needs 8.5 or later
+  version = "NAPS2 7.4.3";
+  assert.match((await applyReceipts(c, d)).notes.join(" "), /NAPS2 7\.4\.3 has no Auto-crop \(NAPS2 8\.5 or later has it\)/);
+  assert.equal(await naps2Version({ run: async () => ({ code: 0, out: "", err: "" }) }, "x"), "", "no version: no note");
+});
+
+test("setup.cmd receipts and deps --install: the receipt settings without a question (the installer runs deps --install)", async (t) => {
+  const { home } = await ctxFor(t, {}, null);
+  const appdata = join(home, "Roaming");
+  writeFileSync(join(home, "config.json"), JSON.stringify({ driver: "naps2", port: await freePort(), naps2: { command: process.execPath, commandArgs: [FAKE_NAPS2] } }));
+  const env = { JJJ_SCAN_BRIDGE_HOME: home, APPDATA: appdata, FAKE_NAPS2_DEVICES: "EPSON DS-410" };
+  const r = await runSetup(["receipts"], { env });
+  assert.equal(r.code, 0, r.err + r.out);
+  assert.match(r.out, /The receipt settings scan the whole receipt at its own size:\n {4}1\. Scan with TWAIN \(Epson Scan 2\): EPSON DS-410/);
+  assert.match(r.out, /The NAPS2 profile "JJJ Receipts" \(Auto-crop\) is in .*NAPS2.profiles\.xml/);
+  assert.match(r.out, /The receipt settings are saved\./);
+  const ctx = context({ env, platform: "linux" });
+  assert.deepEqual([settings(ctx).naps2.driver, settings(ctx).naps2.pageSize, settings(ctx).naps2.profile], ["twain", RECEIPT_PAGE, RECEIPT_PROFILE]);
+  assert.deepEqual(profilesIn(join(appdata, "NAPS2", "profiles.xml")).map((p) => p.name), [RECEIPT_PROFILE]);
+  // deps --install does the same, and a second time it changes no setting
+  const deps = await runSetup(["deps", "--install"], { env });
+  assert.equal(deps.code, 0, deps.err + deps.out);
+  assert.match(deps.out, /The NAPS2 profile "JJJ Receipts" \(Auto-crop\) is in/);
+  assert.doesNotMatch(deps.out, /The receipt settings are saved/);
+  // the menu asks first: "n" changes nothing
+  writeFileSync(join(home, "config.json"), JSON.stringify({ driver: "naps2", port: await freePort(), naps2: { command: process.execPath, commandArgs: [FAKE_NAPS2] } }));
+  const menu = await runSetup([], { env, input: "3\nn\n\n0\n" });
+  assert.equal(menu.code, 0, menu.err);
+  assert.match(menu.out, /Use the receipt settings\? \(y\/n\):/);
+  assert.match(menu.out, /The receipt settings are not changed\./);
+  assert.equal(settings(ctx).naps2.driver, "wia");
 });

@@ -1,19 +1,40 @@
 # Changelog
 
-## 0.3.3 — 2026-12-12
+## 0.4.1 — 2026-12-12
+
+A one-line install for PCs that block the .exe, and two fixes from a review of the code. No change for the web app: the protocol number stays 1, and `features` is the same.
 
 - **Install with one line of PowerShell.** `install.ps1` installs or updates the bridge from GitHub, with no .exe: `irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1 | iex`. This is for a PC where Windows (Smart App Control, a company policy) blocks the unsigned installer. It downloads the zip of the latest release and compares its SHA-256, finds or downloads a portable Node.js, and runs the same setup program as the installer: install, the portable NAPS2, start. Options: `-Version`, `-Sources`, `-NoNaps2`, `-NoStart`, `-NoAutostart`, `-From` (a zip or a folder, no download). The same choices come as environment variables for `| iex` (`JJJ_SOURCES`, `JJJ_VERSION`, `JJJ_NO_NAPS2`, `JJJ_NO_START`, `JJJ_NO_AUTOSTART`).
-- **Each release now has `jjj-scan-bridge-<version>.zip` and its `.sha256`**, made by the workflow `installer`. `install.ps1` needs them: it works from the first release that has them (this one). An older release gives a clear message.
+- **Each release now has `jjj-scan-bridge-<version>.zip` and its `.sha256`**, made by the workflow `installer`. `install.ps1` needs them: it works from the first release that has them (0.4.1). An older release gives a clear message.
 - The workflow `test` runs `install.ps1` on Windows: install, start, an update that keeps the settings, uninstall, and a wrong `-Sources`.
-- The bridge and `setup.cmd` did not change. The protocol number stays 1.
-
-## 0.3.2 — 2026-12-12
-
-From a review of the code. No change for the web app: the protocol number stays 1, and `features` is the same.
-
 - **One scan at a time, for sure.** Two requests to start a scan that came at the same moment could both pass the busy check, because the bridge asks for the list of scanners before it makes the job. The second one now gets `409 busy`.
 - **Fewer reads of the feeder sensor.** The status of the bridge and the status page read the sensor (a PowerShell run) at most once in 2 seconds. Before, each call read it. Auto Scan still reads it every `wait.checkMs`, so it sees paper at once. The bridge also reads `feeder-status.ps1` once, not at each read.
 - **Tests.** The test for Manual Scan and `wait: "yes"` used a scanner that was done in 5 ms and failed when the scan ended before the second request. New tests for two scans at the same moment and for the sensor reads.
+
+## 0.4.0 — 2026-12-12
+
+Long receipts were cut at the bottom, and small ones had blank space. The cause is at scan time: with WIA, NAPS2 scans a
+fixed page (Letter or A4). The web app can cut blank space off, but it cannot bring back a part that the scanner cut off.
+
+- **The receipt settings.** *Check or install dependencies* (and `setup.cmd deps --install`, which the installer runs)
+  now does this, and asks first in the menu:
+  1. An Epson DS scanner that TWAIN lists: the bridge scans with TWAIN (Epson Scan 2). The user guide of the Epson DS
+     scanners says not to use WIA.
+  2. With it, the page is `215.9x393.7mm`, the longest receipt of the Epson DS-410.
+  3. The NAPS2 profile **JJJ Receipts** with **Auto-crop** (NAPS2 8.5 or later): NAPS2 cuts each page to the paper.
+     The setup writes it in the profiles file of NAPS2 (`Data\profiles.xml` of the portable NAPS2, else
+     `%APPDATA%\NAPS2\profiles.xml`). Other profiles stay; the file before the first change stays beside it
+     (`profiles.xml.before-jjj`). The options that the bridge sends (driver, scanner, paper source, dpi, colour, page
+     size) still win over the profile.
+  A page size or a profile that the admin set stays as it is. `setup.cmd receipts` does the receipt settings only.
+- **The size on paper.** The status page and the log show the width and the length of each page in millimetres. A page
+  as long as the page size is marked *may be cut*: measure the paper. The protocol does not change.
+- **A scan without the profile.** When NAPS2 has no profile of the settings (a new portable NAPS2 has an empty `Data`
+  folder), the bridge scans again without it and writes an error line in the log that says how to make it again.
+- **The driver in the settings**: menu 7, item 6, or `setup.cmd settings --driver wia|twain`. The status page shows the
+  page size and the profile.
+- The sample pages of the simulated scanner say their resolution (100 dpi): the status page shows them as A4.
+- Corrected: NAPS2 has no page size `auto`. The README said so before.
 
 ## 0.3.1 — 2026-12-11
 

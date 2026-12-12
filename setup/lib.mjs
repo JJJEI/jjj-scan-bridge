@@ -13,7 +13,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../core/config.mjs";
 import { parseDevices } from "../core/naps2.mjs";
@@ -270,6 +270,101 @@ export async function dependencies(ctx) {
     if (!scanners[mine]?.names.length && scanners[other]?.names.length) advice.driver = other;
   }
   return { node, naps2, scanners, driver: cfg.naps2.driver || "wia", advice };
+}
+
+// ---- the receipt settings: the whole receipt, at its own size ----
+// A long receipt was cut at the bottom: WIA scanned a fixed page (Letter or A4). The user guide of the Epson DS
+// scanners says to scan with Epson Scan 2 (TWAIN), not WIA. So, for an Epson DS scanner, the bridge scans with TWAIN on a
+// page as long as a receipt can be, and NAPS2 then cuts each page to the paper (Auto-crop, NAPS2 8.5 or later).
+/** The NAPS2 profile that the setup makes: Auto-crop on. The bridge still sends driver, device, source, dpi and colour. */
+export const RECEIPT_PROFILE = "JJJ Receipts";
+/** The longest receipt of the Epson DS-410 (215.9 x 393.7 mm). A shorter page gets white space, which Auto-crop cuts. */
+export const RECEIPT_PAGE = "215.9x393.7mm";
+/** An Epson DS scanner (for example "EPSON DS-410"). */
+export const isEpsonDs = (name) => /\bEPSON\b.*\bDS-\d/i.test(String(name || ""));
+
+/** Where NAPS2 keeps its profiles: Data\ beside App\ for the portable zip, else %APPDATA%\NAPS2 (NAPS2 Paths.cs). */
+export function naps2ProfilesFile(ctx, command) {
+  const portable = join(dirname(command), "..", "Data");
+  if (ctx.exists(portable) || ctx.exists(join(dirname(command), "..", "NAPS2.Portable.exe"))) return join(portable, "profiles.xml");
+  return join(ctx.env.APPDATA || join(ctx.env.USERPROFILE || os.homedir(), "AppData", "Roaming"), "NAPS2", "profiles.xml");
+}
+
+const PROFILE_XML = (driver) => `  <ScanProfile>
+    <Version>2</Version>
+    <DisplayName>${RECEIPT_PROFILE}</DisplayName>
+    <DriverName>${driver}</DriverName>
+    <AutoCrop>true</AutoCrop>
+  </ScanProfile>`;
+const MINE = new RegExp(`[ \\t]*<ScanProfile(?:\\s[^>]*)?>(?:(?!</ScanProfile>)[\\s\\S])*?<DisplayName>${RECEIPT_PROFILE}</DisplayName>[\\s\\S]*?</ScanProfile>`);
+
+/**
+ * Puts the profile "JJJ Receipts" in the profiles file of NAPS2 (profiles.xml: <ArrayOfScanProfile>, one <ScanProfile>
+ * for each profile). The other profiles stay as they are; a profile with this name is replaced. The file before the
+ * first change stays beside it as profiles.xml.before-jjj. Returns { file, changed }. Throws SetupError.
+ */
+export function writeReceiptProfile(file, driver = "twain") {
+  const block = PROFILE_XML(driver === "wia" ? "wia" : "twain");
+  const text = existsSync(file) ? readFileSync(file, "utf8").replace(/^\uFEFF/, "") : "";
+  let next;
+  if (!text.trim()) next = `<?xml version="1.0"?>\n<ArrayOfScanProfile xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">\n${block}\n</ArrayOfScanProfile>\n`;
+  else if (MINE.test(text)) next = text.replace(MINE, block);
+  else if (/<ArrayOfScanProfile\b[^>]*\/>/.test(text)) next = text.replace(/<ArrayOfScanProfile\b([^>]*?)\s*\/>/, `<ArrayOfScanProfile$1>\n${block}\n</ArrayOfScanProfile>`);
+  else if (text.includes("</ArrayOfScanProfile>")) next = text.replace("</ArrayOfScanProfile>", `${block}\n</ArrayOfScanProfile>`);
+  else throw new SetupError(`NAPS2 keeps its profiles in an older form in ${file}. Open the NAPS2 window once and close it, then try again.`);
+  if (next === text) return { file, changed: false };
+  mkdirSync(dirname(file), { recursive: true });
+  if (text && !existsSync(`${file}.before-jjj`)) writeFileSync(`${file}.before-jjj`, text);
+  writeFileSync(file, next);
+  return { file, changed: true };
+}
+
+/** The version of a NAPS2 (from `--version`), for example "8.6.1"; "" when it does not say. */
+export async function naps2Version(ctx, command, commandArgs = []) {
+  const r = await ctx.run(command, [...commandArgs, "--version"], { timeoutMs: 30000 });
+  return `${r.out || ""}\n${r.err || ""}`.match(/\b(\d+\.\d+(?:\.\d+)?)\b/)?.[1] || "";
+}
+const older = (v, than) => { const a = v.split(".").map(Number), b = than.split(".").map(Number); for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) < (b[i] || 0); return false; };
+
+/**
+ * What the receipt settings change on this PC, from dependencies(): { changes: [sentences], notes: [sentences],
+ * driver, pageSize, profile }. No changes: nothing to do. The admin's own profile or page size is never replaced.
+ *   driver:   "twain" when TWAIN lists an Epson DS scanner (the bridge then offers the TWAIN names)
+ *   pageSize: RECEIPT_PAGE with TWAIN and an Epson DS scanner, when no page size is set
+ *   profile:  RECEIPT_PROFILE, when no other profile is set
+ */
+export function receiptPlan(ctx, d) {
+  const plan = { changes: [], notes: [], driver: "", pageSize: "", profile: "" };
+  if (d.simulated || !d.naps2.ok) return plan;
+  const cfg = settings(ctx);
+  const epson = (d.scanners.twain?.names || []).find(isEpsonDs);
+  const driver = epson ? "twain" : cfg.naps2.driver || "wia";
+  if (epson && cfg.naps2.driver !== "twain") { plan.driver = "twain"; plan.changes.push(`Scan with TWAIN (Epson Scan 2): ${epson}. The user guide of the Epson DS scanners says not to use WIA.`); }
+  if (epson && !cfg.naps2.pageSize) { plan.pageSize = RECEIPT_PAGE; plan.changes.push(`Scan a page of ${RECEIPT_PAGE.replace("x", " x ").replace("mm", " mm")}, the longest receipt of the scanner.`); }
+  else if (cfg.naps2.pageSize && cfg.naps2.pageSize !== RECEIPT_PAGE) plan.notes.push(`The page size stays ${cfg.naps2.pageSize}: it was set in the settings.`);
+  // The profile is written again each time: a new portable NAPS2 comes with an empty Data folder.
+  if (cfg.naps2.profile === RECEIPT_PROFILE) plan.profile = RECEIPT_PROFILE;
+  else if (!cfg.naps2.profile) { plan.profile = RECEIPT_PROFILE; plan.changes.push(`Use the NAPS2 profile "${RECEIPT_PROFILE}": NAPS2 cuts each page to the paper (Auto-crop).`); }
+  else plan.notes.push(`The NAPS2 profile stays "${cfg.naps2.profile}": it was set in the settings.`);
+  if (!epson && driver === "wia") plan.notes.push("TWAIN lists no Epson DS scanner. The driver and the page size stay as they are.");
+  plan.forDriver = driver;
+  return plan;
+}
+
+/**
+ * Does the receipt plan: the profile in the profiles file of NAPS2 (again, when it is there), then the settings. Returns the plan with
+ * { profileFile, version }. Throws SetupError (nothing in the settings changes then).
+ */
+export async function applyReceipts(ctx, d, plan = receiptPlan(ctx, d)) {
+  if (!plan.changes.length && !plan.profile) return plan;
+  const cfg = settings(ctx);
+  if (plan.profile) {
+    plan.profileFile = writeReceiptProfile(naps2ProfilesFile(ctx, d.naps2.path), plan.forDriver).file;
+    plan.version = await naps2Version(ctx, d.naps2.path, cfg.naps2.commandArgs);
+    if (plan.version && older(plan.version, "8.5")) plan.notes.push(`NAPS2 ${plan.version} has no Auto-crop (NAPS2 8.5 or later has it). Remove this NAPS2, then select Check or install dependencies to get the portable NAPS2.`);
+  }
+  writeSettings(ctx, { naps2: { ...(plan.driver ? { driver: plan.driver } : {}), ...(plan.pageSize ? { pageSize: plan.pageSize } : {}), ...(plan.profile ? { profile: plan.profile } : {}) } });
+  return plan;
 }
 
 // ---- portable NAPS2 (no winget, no administrator rights) ----

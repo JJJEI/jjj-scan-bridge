@@ -5,25 +5,26 @@
 //   5. Start or stop the bridge   6. Uninstall   7. Settings
 // The same work without the menu (for a script):
 //   setup.cmd install [--sources feeder,duplex] [--no-start] [--no-autostart]
-//   setup.cmd status | deps [--install] | logs [--lines 40] | start [--quiet] | stop
+//   setup.cmd status | deps [--install] | receipts | logs [--lines 40] | start [--quiet] | stop
 //   setup.cmd settings [--backup on|off] [--backup-folder <folder>] [--keep-days 30] [--page-size <size>|none]
-//                      [--profile <NAPS2 profile>|none] [--wait-minutes 30]
+//                      [--profile <NAPS2 profile>|none] [--driver wia|twain] [--wait-minutes 30]
 //   setup.cmd uninstall --yes [--keep-settings]
 // The work is in lib.mjs. This file only asks and prints.
 import { mkdirSync } from "node:fs";
 import os from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { pageSizeMm } from "../core/imagesize.mjs";
 import {
-  APP, NODE_MIN, SetupError, context, dependencies, install, installNaps2, logLines, readSettings, setAutostart,
-  settings, sourceVersion, start, status, stop, uninstall, writeSettings,
+  APP, NODE_MIN, RECEIPT_PROFILE, SetupError, applyReceipts, context, dependencies, install, installNaps2, logLines,
+  readSettings, receiptPlan, setAutostart, settings, sourceVersion, start, status, stop, uninstall, writeSettings,
 } from "./lib.mjs";
 
 const ctx = context();
 const argv = process.argv.slice(2);
 const has = (name) => argv.includes(`--${name}`);
 const valueOf = (name) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
-const VALUED = /^--(sources|lines|backup|backup-folder|keep-days|page-size|profile|wait-minutes)$/;
+const VALUED = /^--(sources|lines|backup|backup-folder|keep-days|page-size|profile|driver|wait-minutes)$/;
 const command = argv.find((a, i) => !a.startsWith("--") && !VALUED.test(argv[i - 1] || "")) || "";
 const quiet = has("quiet");
 
@@ -115,7 +116,7 @@ const printLogs = (n) => {
 
 function printSettings(c) {
   line("note", `Copy of the scans: ${c.backup.enabled ? `on, ${c.backup.folder} (kept ${c.backup.keepDays} days)` : "off"}`);
-  line("note", `Page size for NAPS2: ${c.naps2.pageSize || "not set (the scanner decides)"}; NAPS2 profile: ${c.naps2.profile || "none"}`);
+  line("note", `Scanner driver: ${(c.naps2.driver || "wia").toUpperCase()}; page size for NAPS2: ${c.naps2.pageSize || "not set (the scanner decides)"}; NAPS2 profile: ${c.naps2.profile || "none"}`);
   line("note", `Auto Scan waits for paper: ${c.wait.minutes} minute(s) at most`);
 }
 
@@ -150,7 +151,33 @@ async function doDeps({ interactive, fix }) {
     writeSettings(ctx, { naps2: { driver: d.advice.driver } });
     line("ok", `The bridge now uses the ${d.advice.driver.toUpperCase()} driver. Stop and start the bridge to use the change.`);
   }
+  if (d.naps2.ok) await doReceipts(d, { interactive, fix });
   return d;
+}
+
+/**
+ * The receipt settings: the whole receipt at its own size (TWAIN for an Epson DS scanner, a page as long as a
+ * receipt, the NAPS2 profile with Auto-crop). Asks first in the menu; `fix` (deps --install, the installer) does it.
+ */
+async function doReceipts(d, { interactive, fix }) {
+  const plan = receiptPlan(ctx, d);
+  if (!plan.changes.length && !plan.profile) { for (const n of plan.notes) line("note", n); return plan; }
+  if (plan.changes.length) {
+    out("\n  The receipt settings scan the whole receipt at its own size:");
+    plan.changes.forEach((c, i) => out(`    ${i + 1}. ${c}`));
+  }
+  if (plan.changes.length && !fix && !(interactive && await yes("Use the receipt settings?"))) { line("note", "The receipt settings are not changed."); return plan; }
+  try {
+    const r = await applyReceipts(ctx, d, plan);
+    if (r.profileFile) line("ok", `The NAPS2 profile "${RECEIPT_PROFILE}" (Auto-crop) is in ${r.profileFile}`);
+    if (r.changes.length) line("ok", "The receipt settings are saved.");
+    for (const n of r.notes) line("note", n);
+    if (r.changes.length && (await status(ctx, { deep: false })).bridge.on) { await stop(ctx); await start(ctx); line("ok", "The bridge was started again with the new settings."); }
+  } catch (e) {
+    if (!(e instanceof SetupError)) throw e;
+    line("bad", e.message);
+  }
+  return plan;
 }
 
 async function doInstall({ interactive }) {
@@ -184,6 +211,12 @@ async function saveSettings(patch) {
   if (s.bridge.on) { await stop(ctx); await start(ctx); line("ok", "The bridge was started again with the new settings."); }
   printSettings(settings(ctx));
 }
+/** A page size that NAPS2 takes, or "none". Throws SetupError with the rule. */
+const pageSizeOf = (v) => {
+  if (/^none$/i.test(v)) return "";
+  if (!pageSizeMm(v)) throw new SetupError(`NAPS2 does not take the page size "${v}". Use a4, letter, legal, a5, a3, b4 or b5, or width x length with mm, cm or in, for example 215.9x393.7mm.`);
+  return v;
+};
 const docs = () => join(ctx.env.USERPROFILE || os.homedir(), "Documents", "JJJ Scans");
 
 async function doSettings({ interactive }) {
@@ -197,8 +230,9 @@ async function doSettings({ interactive }) {
       if (patch.backup.enabled) patch.backup.folder = valueOf("backup-folder") || readSettings(ctx).backup?.folder || docs();
     } else if (valueOf("backup-folder")) patch.backup = { folder: valueOf("backup-folder") };
     if (valueOf("keep-days")) patch.backup = { ...(patch.backup || {}), keepDays: Number(valueOf("keep-days")) };
-    const ps = valueOf("page-size"), pr = valueOf("profile"), wm = valueOf("wait-minutes");
-    if (ps || pr) patch.naps2 = { ...(ps ? { pageSize: /^none$/i.test(ps) ? "" : ps } : {}), ...(pr ? { profile: /^none$/i.test(pr) ? "" : pr } : {}) };
+    const ps = valueOf("page-size"), pr = valueOf("profile"), dr = valueOf("driver"), wm = valueOf("wait-minutes");
+    if (dr && !/^(wia|twain)$/i.test(dr)) throw new SetupError("--driver must be wia or twain.");
+    if (ps || pr || dr) patch.naps2 = { ...(ps ? { pageSize: pageSizeOf(ps) } : {}), ...(pr ? { profile: /^none$/i.test(pr) ? "" : pr } : {}), ...(dr ? { driver: dr.toLowerCase() } : {}) };
     if (wm) patch.wait = { minutes: Number(wm) };
     if (Object.keys(patch).length) {
       if (patch.backup?.folder) mkdirSync(patch.backup.folder, { recursive: true });
@@ -215,6 +249,7 @@ async function doSettings({ interactive }) {
     out("  3. Page size for NAPS2");
     out("  4. NAPS2 profile (for example one with Auto-crop)");
     out("  5. How long Auto Scan waits for paper");
+    out(`  6. Scanner driver: ${(c.naps2.driver || "wia").toUpperCase()} (Epson DS scanners: TWAIN)`);
     out("  0. Back");
     const a = await ask("Type a number, then press Enter:");
     if (a === null || a === "0" || a === "") return;
@@ -232,15 +267,22 @@ async function doSettings({ interactive }) {
         mkdirSync(f, { recursive: true });
         await saveSettings({ backup: { folder: f, keepDays: Number(days) } });
       } else if (a === "3") {
-        out("  NAPS2 gives this value to the scanner driver (--pagesize). Confirm it on this scanner: scan a long receipt.");
+        out("  NAPS2 gives this value to the scanner driver (--pagesize): a4, letter, legal, or width x length, for example");
+        out("  215.9x393.7mm (the longest receipt of an Epson DS-410). Scan your longest receipt to confirm it.");
         out("  Type none to send no page size. The scanner then decides.");
         const v = await ask(`Page size (Enter: keep ${c.naps2.pageSize || "none"}):`);
-        if (v) await saveSettings({ naps2: { pageSize: /^none$/i.test(v) ? "" : v } });
+        if (v) await saveSettings({ naps2: { pageSize: pageSizeOf(v) } });
       } else if (a === "4") {
-        out("  Make the profile in the NAPS2 window first (Profiles, Advanced: Auto-crop, NAPS2 8.5 or later).");
-        out("  Type none to scan without a profile.");
+        out(`  "${RECEIPT_PROFILE}" is the profile that the setup makes (Auto-crop). Check or install dependencies makes it again.`);
+        out("  Another profile: make it in the NAPS2 window first. Type none to scan without a profile.");
         const v = await ask(`NAPS2 profile name (Enter: keep ${c.naps2.profile || "none"}):`);
         if (v) await saveSettings({ naps2: { profile: /^none$/i.test(v) ? "" : v } });
+      } else if (a === "6") {
+        out("  WIA is the scanner layer of Windows. TWAIN is the driver of the scanner maker (Epson: Epson Scan 2).");
+        out("  The user guide of the Epson DS scanners says to use TWAIN. Select a scanner again in JJJ ERP after a change.");
+        const v = await ask(`Type wia or twain (Enter: keep ${(c.naps2.driver || "wia").toUpperCase()}):`);
+        if (v && !/^(wia|twain)$/i.test(v)) line("note", `"${v}" is not wia or twain.`);
+        else if (v) await saveSettings({ naps2: { driver: v.toLowerCase() } });
       } else if (a === "5") {
         const v = await ask(`Minutes, 1 to 480 (Enter: keep ${c.wait.minutes}):`);
         if (v) await saveSettings({ wait: { minutes: Number(v) } });
@@ -288,7 +330,7 @@ async function menu() {
     out("  4. Check logs");
     out(`  5. ${s.bridge.on ? "Stop the bridge" : "Start the bridge"}`);
     out("  6. Uninstall");
-    out("  7. Settings (copy of the scans, page size, Auto Scan)");
+    out("  7. Settings (copy of the scans, page size, driver, Auto Scan)");
     out("  0. Exit");
     const a = await ask("Type a number, then press Enter:");
     if (a === null || a === "0" || /^(q|exit)$/i.test(a)) return;
@@ -311,9 +353,12 @@ const HELP = `${APP} setup ${sourceVersion(ctx)}
   setup.cmd                      the menu
   setup.cmd install              install or update  [--sources feeder,duplex] [--no-start] [--no-autostart]
   setup.cmd status               installed? on? dependencies, the last log line
-  setup.cmd deps                 check NAPS2 and the scanner  [--install: download portable NAPS2 and save the corrections]
+  setup.cmd deps                 check NAPS2 and the scanner  [--install: download portable NAPS2 and save the corrections,
+                                 the receipt settings included]
+  setup.cmd receipts             the receipt settings only: TWAIN for an Epson DS scanner, a receipt-long page, Auto-crop
   setup.cmd settings             show or change: [--backup on|off] [--backup-folder <folder>] [--keep-days 30]
-                                 [--page-size <size>|none] [--profile <NAPS2 profile>|none] [--wait-minutes 30]
+                                 [--page-size <size>|none] [--profile <NAPS2 profile>|none] [--driver wia|twain]
+                                 [--wait-minutes 30]
   setup.cmd logs                 the last log lines  [--lines 40]
   setup.cmd start | stop         start or stop the bridge  [--quiet]
   setup.cmd uninstall --yes      remove the bridge  [--keep-settings]`;
@@ -326,6 +371,13 @@ try {
   else if (command === "status") { const s = await status(ctx); await printStatus(s); code = s.installed && s.bridge.on ? 0 : 1; }
   else if (command === "deps") { const d = await doDeps({ interactive: false, fix: has("install") }); code = d.node.ok && d.naps2.ok && (d.simulated || Object.values(d.scanners).some((r) => r.names.length)) ? 0 : 1; }
   else if (command === "settings") await doSettings({ interactive: false });
+  else if (command === "receipts") {
+    title("Receipt settings");
+    const d = await dependencies(ctx);
+    if (!d.naps2.ok) throw new SetupError("NAPS2 is not on this PC. Run setup.cmd deps --install first.");
+    const plan = await doReceipts(d, { interactive: false, fix: true });
+    code = plan.changes.length || plan.profile ? 0 : 1;
+  }
   else if (command === "logs") printLogs(Number(valueOf("lines")) || 40);
   else if (command === "start") await doStart();
   else if (command === "stop") await doStop();
