@@ -83,7 +83,7 @@ jobs:
       - name: the zip of the bridge (install.ps1 downloads it and checks its SHA-256)
         run: |
           v="${GITHUB_REF_NAME#v}"
-          git archive --format=zip --prefix="jjj-scan-bridge-$v/" -o "dist/jjj-scan-bridge-$v.zip" "$GITHUB_REF_NAME"
+          git archive --format=zip --prefix="jjj-scan-bridge-$v/" -o "dist/jjj-scan-bridge-$v.zip" HEAD
           (cd dist && sha256sum "jjj-scan-bridge-$v.zip" > "jjj-scan-bridge-$v.zip.sha256")
       - name: the GitHub release
         env:
