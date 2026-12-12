@@ -68,17 +68,23 @@ jobs:
           path: dist/
           if-no-files-found: error
   release:
-    # Only for a tag: the release gets the tested installer and its SHA-256.
+    # Only for a tag: the release gets the tested installer and its SHA-256, and the zip of the bridge for install.ps1.
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: JJJ-Scan-Bridge-Setup
           path: dist
+      - name: the zip of the bridge (install.ps1 downloads it and checks its SHA-256)
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          git archive --format=zip --prefix="jjj-scan-bridge-$v/" -o "dist/jjj-scan-bridge-$v.zip" "$GITHUB_REF_NAME"
+          (cd dist && sha256sum "jjj-scan-bridge-$v.zip" > "jjj-scan-bridge-$v.zip.sha256")
       - name: the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -90,10 +96,11 @@ jobs:
             "1. Download JJJ-Scan-Bridge-Setup.exe and open it." \
             "2. If Windows shows \"Windows protected your PC\", select More info, then Run anyway. The installer has no code signature." \
             "3. Follow the steps. No administrator rights are necessary." "" \
+            "Without the .exe (for example when Windows Smart App Control blocks it), open PowerShell and run the one line in the README, \"Install with one line of PowerShell\"." "" \
             "The changes are in CHANGELOG.md. To check the download, compare its SHA-256 with JJJ-Scan-Bridge-Setup.exe.sha256." > notes.md
           # A release that a person published on GitHub is there already: it gets the files, and its text stays.
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/JJJ-Scan-Bridge-Setup.exe dist/JJJ-Scan-Bridge-Setup.exe.sha256 --clobber
+            gh release upload "$GITHUB_REF_NAME" dist/JJJ-Scan-Bridge-Setup.exe dist/JJJ-Scan-Bridge-Setup.exe.sha256 "dist/jjj-scan-bridge-$v.zip" "dist/jjj-scan-bridge-$v.zip.sha256" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" dist/JJJ-Scan-Bridge-Setup.exe dist/JJJ-Scan-Bridge-Setup.exe.sha256 --title "JJJ Scan Bridge $v" --notes-file notes.md
+            gh release create "$GITHUB_REF_NAME" dist/JJJ-Scan-Bridge-Setup.exe dist/JJJ-Scan-Bridge-Setup.exe.sha256 "dist/jjj-scan-bridge-$v.zip" "dist/jjj-scan-bridge-$v.zip.sha256" --title "JJJ Scan Bridge $v" --notes-file notes.md
           fi

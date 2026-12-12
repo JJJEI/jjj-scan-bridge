@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3 — 2026-12-12
+
+- **Install with one line of PowerShell.** `install.ps1` installs or updates the bridge from GitHub, with no .exe: `irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1 | iex`. This is for a PC where Windows (Smart App Control, a company policy) blocks the unsigned installer. It downloads the zip of the latest release and compares its SHA-256, finds or downloads a portable Node.js, and runs the same setup program as the installer: install, the portable NAPS2, start. Options: `-Version`, `-Sources`, `-NoNaps2`, `-NoStart`, `-NoAutostart`, `-From` (a zip or a folder, no download). The same choices come as environment variables for `| iex` (`JJJ_SOURCES`, `JJJ_VERSION`, `JJJ_NO_NAPS2`, `JJJ_NO_START`, `JJJ_NO_AUTOSTART`).
+- **Each release now has `jjj-scan-bridge-<version>.zip` and its `.sha256`**, made by the workflow `installer`. `install.ps1` needs them: it works from the first release that has them (this one). An older release gives a clear message.
+- The workflow `test` runs `install.ps1` on Windows: install, start, an update that keeps the settings, uninstall, and a wrong `-Sources`.
+- The bridge and `setup.cmd` did not change. The protocol number stays 1.
+
 ## 0.3.2 — 2026-12-12
 
 From a review of the code. No change for the web app: the protocol number stays 1, and `features` is the same.

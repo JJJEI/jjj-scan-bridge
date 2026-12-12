@@ -26,7 +26,7 @@ npm test                  # all unit tests, no scanner needed (Node.js 20 or lat
 
 - Plain Node.js only. Add no npm packages.
 - Keep the protocol. A new field in an answer or a new ability in `features` is fine. A change that an old web app or an old bridge cannot read needs a new protocol number, and a change in JJJ ERP too: open an issue first. The README section **The contract with JJJ ERP** explains this.
-- Keep Windows line ends (CRLF) in `setup.cmd`, `start-scan-bridge.cmd` and `setup/get-node.ps1`.
+- Keep Windows line ends (CRLF) in `setup.cmd`, `start-scan-bridge.cmd`, `install.ps1` and `setup/get-node.ps1`. `install.ps1` must stay plain ASCII.
 - A new version: change `version` in `package.json` and `VERSION` in `core/config.mjs`, and add it to `CHANGELOG.md`. A maintainer usually does this when the change is merged.
 - Put no secrets, passwords, tokens or personal data in the code, the tests, the logs or the pull request.
 - Write the texts for people in short, plain sentences.

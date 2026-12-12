@@ -25,6 +25,19 @@ const section = (name) => {
 };
 const setting = (name) => section("Setup").find((l) => l.startsWith(`${name}=`))?.slice(name.length + 1);
 
+test("install.ps1 runs the same setup commands as the installer, and the release makes the zip that it downloads", () => {
+  const PS = read("install.ps1");
+  assert.match(PS, /'install', '--no-start'/);
+  assert.match(PS, /deps --install/);
+  assert.match(PS, /\$installed start/);
+  assert.match(PS, /\(feeder\|duplex\|glass\)/, "the same paper sources as the setup program");
+  assert.match(PS, /jjj-scan-bridge-\$v\.zip/);
+  assert.match(FLOW, /jjj-scan-bridge-\$v\.zip/, "the workflow attaches the zip that install.ps1 asks for");
+  assert.match(FLOW, /jjj-scan-bridge-\$v\.zip\.sha256/);
+  assert.doesNotMatch(PS, /[^\x00-\x7f]/, "plain ASCII: Windows PowerShell 5.1 reads a file without a mark as ANSI");
+  assert.match(read("README.md"), /irm https:\/\/raw\.githubusercontent\.com\/JJJEI\/jjj-scan-bridge\/main\/install\.ps1 \| iex/);
+});
+
 test("the installer brings every file that the setup program copies (FILES in setup/lib.mjs)", () => {
   const brought = section("Files").map((l) => /^Source:\s*"\.\.\\([^"\\*]+)(?:\\\*)?";\s*DestDir:\s*"\{tmp\}\\bridge/.exec(l)?.[1]).filter(Boolean);
   assert.deepEqual([...brought].sort(), [...FILES].sort());

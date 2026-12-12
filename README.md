@@ -33,7 +33,7 @@ The admin of the scanner PC does these steps. The installer needs no administrat
 
 1. Install the driver of the scanner from its maker (Epson DS-410: *Epson Scan 2*). Connect the scanner.
 2. Download the installer: [JJJ-Scan-Bridge-Setup.exe](https://github.com/JJJEI/jjj-scan-bridge/releases/latest/download/JJJ-Scan-Bridge-Setup.exe). The [Releases](https://github.com/JJJEI/jjj-scan-bridge/releases) page has each version.
-3. Open the file. If Windows shows *Windows protected your PC*, select **More info**, then **Run anyway**. The installer has no code signature yet.
+3. Open the file. If Windows shows *Windows protected your PC*, select **More info**, then **Run anyway**. The installer has no code signature yet. If Windows *Smart App Control* blocks it with no **Run anyway**, use *Install with one line of PowerShell* below.
 4. Select **Next**. Select the paper sources of the scanner. For an Epson DS-410, select *A feeder only*.
 5. Keep the check box *Download the portable NAPS2* on. Select **Install**.
 6. On the last page, read the notes. Keep *Open the status page* on and select **Finish**.
@@ -61,6 +61,50 @@ JJJ-Scan-Bridge-Setup.exe /VERYSILENT /SOURCES=feeder,duplex
 - `/MERGETASKS="!naps2"`: do not download the portable NAPS2.
 - `/LOG=<file>`: the log of the installer itself.
 - `unins000.exe /VERYSILENT` in the folder of the bridge uninstalls it, with the settings.
+
+## Install with one line of PowerShell
+
+This installs the bridge without the .exe file. Use it when Windows blocks the installer (*Smart App Control*, a company policy), or for a script. It does the same work as the installer: the same folder, the same settings, the same start at sign-in. It needs no administrator rights.
+
+1. Install the driver of the scanner from its maker, as for the installer.
+2. Open **PowerShell** (Start, type `powershell`). Copy this line, paste it, and press Enter:
+
+```
+irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1 | iex
+```
+
+3. Read the lines. Expect *Done. JJJ Scan Bridge is installed.* Then open `http://127.0.0.1:47826/`: the status page says *The bridge is on and ready*.
+
+From a Command Prompt (cmd), use: `powershell -NoProfile -Command "irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1 | iex"`.
+
+What the script does:
+
+1. Asks GitHub for the latest release, downloads `jjj-scan-bridge-<version>.zip` and its `.sha256`, and compares the SHA-256. A zip that does not match is never used.
+2. Uses Node.js 20 or later if the PC has it. If not, it downloads a portable one from nodejs.org (SHA-256 checked, run once).
+3. Runs the setup program: install, the portable NAPS2 (when the PC has none), start.
+4. Deletes its temporary folder.
+
+To update, run the same line again. The settings and the logs stay. To uninstall, open the setup menu (`%LOCALAPPDATA%\JJJ Scan Bridge\app\setup.cmd`) and type `6`.
+
+Options need a script block, because `| iex` cannot take parameters:
+
+```
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1))) -Sources feeder,duplex -NoNaps2
+```
+
+| Option | What it does | Environment variable |
+| --- | --- | --- |
+| `-Version 0.3.3` | Install this release, not the latest. | `JJJ_VERSION` |
+| `-Sources feeder,duplex` | The paper sources of the scanner (a feeder only). Without it, the setting stays as it is. | `JJJ_SOURCES` |
+| `-NoNaps2` | Do not download the portable NAPS2. | `JJJ_NO_NAPS2=1` |
+| `-NoStart` | Do not start the bridge. | `JJJ_NO_START=1` |
+| `-NoAutostart` | Do not save the start at sign-in. | `JJJ_NO_AUTOSTART=1` |
+| `-From <zip or folder>` | Install from a zip or a folder on this PC: no download (an offline PC, a test). | — |
+| `-Ref main` | Install a branch or tag of the repository. **No SHA-256 check**: use it to test a change only. | — |
+
+About trust: a line that runs a script from the internet trusts that script. Read [install.ps1](install.ps1) first: it is short. To pin it to one version, use the address of a tag, for example `https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/v0.3.3/install.ps1`. The script installs only a zip whose SHA-256 matches the one that the same release lists.
+
+Windows Smart App Control checks scripts too. This way is not tested with it on. If Windows blocks the line, or the paper hint says *Not known* (the feeder check uses a PowerShell script that Windows can limit), tell us in an issue, with the message.
 
 ## Install with setup.cmd (without the installer)
 
@@ -318,6 +362,7 @@ For this PC only, without an `Origin`:
 - `core/naps2.mjs` — the NAPS2 driver. `core/simulated.mjs` — the simulated scanner. `core/backup.mjs` — the copy of the scans.
 - `core/config.mjs` — the settings, the version and the protocol number.
 - `installer/jjj-scan-bridge.iss` — the Windows installer (Inno Setup 6). It brings a portable Node.js and runs `setup/setup.mjs`: it does no install work of its own.
+- `install.ps1` — the one line of PowerShell: it downloads the zip of a release, checks its SHA-256, and runs `setup/setup.mjs`.
 - `setup.cmd` — finds Node.js (or gets a portable copy with `setup/get-node.ps1`), then opens `setup/setup.mjs` (the menu). `setup/lib.mjs` — the work of the setup.
 - `scripts/feeder-status.ps1` — asks WIA if paper is in the feeder. It changes nothing.
 - `fixtures/` — the two sample pages of the simulated scanner.
@@ -331,6 +376,7 @@ npm run test:installer    the same with the Windows installer: node test/install
 ```
 
 - The workflow `.github/workflows/installer.yml` builds the installer with Inno Setup and runs `test:installer` on Windows.
+- The workflow `.github/workflows/test.yml` also runs `install.ps1` on Windows (job `script-installer`): install, an update, uninstall.
 - `test/installer.test.mjs` (in `npm test`) checks that the installer and the setup program agree: the files, the commands, the paper sources.
 
 - The workflow `.github/workflows/test.yml` runs both on Windows and Linux for each push and pull request.
@@ -354,10 +400,10 @@ JJJ ERP (`JJJEI/JJJEI-AUTOMATION`) holds the other side: `src/lib/scanner.js` an
 4. Make the release. Do one of these:
    - On GitHub, select **Releases**, then **Draft a new release**. In **Choose a tag**, type `v<version>` and select **Create new tag**. The target is `main`. Select **Publish release**.
    - Or push a tag: `git tag v<version>`, then `git push origin v<version>`.
-5. The workflow `installer` builds and tests the installer again, then attaches `JJJ-Scan-Bridge-Setup.exe` and its SHA-256 to the release. This takes about 5 minutes. The link *releases/latest/download/JJJ-Scan-Bridge-Setup.exe* then gives the new version.
+5. The workflow `installer` builds and tests the installer again, then attaches `JJJ-Scan-Bridge-Setup.exe`, `jjj-scan-bridge-<version>.zip` (for `install.ps1`) and their SHA-256 files to the release. This takes about 5 minutes. The link *releases/latest/download/JJJ-Scan-Bridge-Setup.exe* then gives the new version.
 6. The zip file is still there for `setup.cmd`: `npm run zip`, or **Code → Download ZIP** on GitHub.
 
-`setup.cmd`, `start-scan-bridge.cmd` and `setup/get-node.ps1` must keep Windows line ends (CRLF). `.gitattributes` and a test keep them.
+`setup.cmd`, `start-scan-bridge.cmd`, `install.ps1` and `setup/get-node.ps1` must keep Windows line ends (CRLF). `.gitattributes` and a test keep them.
 
 ## Contribute
 
@@ -367,7 +413,7 @@ Contributions are welcome through a fork and a pull request. [CONTRIBUTING.md](C
 
 - A system tray icon. The status page and **Check status** show the same facts today.
 - A Windows service for all users of a PC. Today the install is for each Windows user.
-- A code signature for the installer. It needs a code-signing certificate. Without it, Windows SmartScreen asks before the first run.
+- A code signature for the installer. It needs a code-signing certificate. Without it, Windows SmartScreen asks before the first run, and Smart App Control blocks the .exe (use the one line of PowerShell then).
 - An installer for Windows on ARM with a native Node.js. Today the x64 installer runs there with the x64 emulation of Windows.
 - Other scanner drivers than NAPS2.
 - The `--pagesize` values and the portable zip name of NAPS2 are not confirmed on a scanner PC (see *Confirm on the scanner PC*, steps 15 and 17).
