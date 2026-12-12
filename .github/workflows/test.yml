@@ -41,7 +41,7 @@ jobs:
       # Through setup.cmd on Windows: install, the start at sign-in, the status page, a scan, an update, uninstall.
       - run: npm run test:installed
   script-installer:
-    # install.ps1 (the one line of PowerShell) from this checkout: install, start, status, an update, stop.
+    # install.ps1 (the one line of PowerShell) from this checkout: install, the actions of its menu, an update, uninstall.
     name: install.ps1 (windows-latest)
     runs-on: windows-latest
     timeout-minutes: 10
@@ -60,6 +60,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $h = Invoke-RestMethod http://127.0.0.1:47831/health
           if ($h.name -ne 'JJJ Scan Bridge') { throw 'the bridge does not answer' }
+          # the other actions of the menu: status (exit code 0: installed and on), stop, start
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Action status
+          if ($LASTEXITCODE -ne 0) { throw 'status: expected the bridge to be on' }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Action stop
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Action status
+          if ($LASTEXITCODE -eq 0) { throw 'status: expected the bridge to be off after stop' }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Action start
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           # an update: the same line again, with the bridge on
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 -From "$pwd" -NoNaps2
           if ($LASTEXITCODE -ne 0) { exit 1 }
@@ -73,6 +82,16 @@ jobs:
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 -From "$pwd" -NoStart -NoAutostart -Sources robot
           if ($LASTEXITCODE -ne 1) { throw "expected exit code 1, got $LASTEXITCODE" }
           if (Test-Path "$env:JJJ_SCAN_BRIDGE_HOME\app") { throw 'nothing may be installed' }
+      - name: the other actions need an installed bridge, and a wrong -Action stops
+        shell: pwsh
+        run: |
+          $env:JJJ_SCAN_BRIDGE_HOME = "$env:RUNNER_TEMP\bridge-home3"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Action status
+          if ($LASTEXITCODE -ne 1) { throw "status without an install: expected exit code 1, got $LASTEXITCODE" }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Action nope
+          if ($LASTEXITCODE -ne 1) { throw "a wrong -Action: expected exit code 1, got $LASTEXITCODE" }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Action uninstall
+          if ($LASTEXITCODE -ne 1) { throw "uninstall without -Yes and without a console: expected exit code 1, got $LASTEXITCODE" }
 
   portable:
     # The portable dependencies, for real: Node.js from nodejs.org and NAPS2 from its GitHub releases.

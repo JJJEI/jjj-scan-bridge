@@ -96,7 +96,7 @@ jobs:
             "1. Download JJJ-Scan-Bridge-Setup.exe and open it." \
             "2. If Windows shows \"Windows protected your PC\", select More info, then Run anyway. The installer has no code signature." \
             "3. Follow the steps. No administrator rights are necessary." "" \
-            "Without the .exe (for example when Windows Smart App Control blocks it), open PowerShell and run the one line in the README, \"Install with one line of PowerShell\"." "" \
+            "Without the .exe (for example when Windows Smart App Control blocks it), open PowerShell and run the one line in the README, \"One line of PowerShell: a menu to install and manage the bridge\"." "" \
             "The changes are in CHANGELOG.md. To check the download, compare its SHA-256 with JJJ-Scan-Bridge-Setup.exe.sha256." > notes.md
           # A release that a person published on GitHub is there already: it gets the files, and its text stays.
           if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then

@@ -35,6 +35,7 @@ test("install.ps1 runs the same setup commands as the installer, and the release
   assert.match(FLOW, /jjj-scan-bridge-\$v\.zip/, "the workflow attaches the zip that install.ps1 asks for");
   assert.match(FLOW, /jjj-scan-bridge-\$v\.zip\.sha256/);
   assert.doesNotMatch(PS, /[^\x00-\x7f]/, "plain ASCII: Windows PowerShell 5.1 reads a file without a mark as ANSI");
+  for (const a of ["menu", "install", "status", "start", "stop", "deps", "deps-install", "receipts", "settings", "logs", "uninstall"]) assert.match(PS, new RegExp(`['" ,(]${a}['" ,)]`), `install.ps1 knows the action ${a}`);
   assert.match(read("README.md"), /irm https:\/\/raw\.githubusercontent\.com\/JJJEI\/jjj-scan-bridge\/main\/install\.ps1 \| iex/);
 });
 

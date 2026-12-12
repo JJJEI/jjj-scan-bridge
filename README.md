@@ -33,7 +33,7 @@ The admin of the scanner PC does these steps. The installer needs no administrat
 
 1. Install the driver of the scanner from its maker (Epson DS-410: *Epson Scan 2*). Connect the scanner.
 2. Download the installer: [JJJ-Scan-Bridge-Setup.exe](https://github.com/JJJEI/jjj-scan-bridge/releases/latest/download/JJJ-Scan-Bridge-Setup.exe). The [Releases](https://github.com/JJJEI/jjj-scan-bridge/releases) page has each version.
-3. Open the file. If Windows shows *Windows protected your PC*, select **More info**, then **Run anyway**. The installer has no code signature yet. If Windows *Smart App Control* blocks it with no **Run anyway**, use *Install with one line of PowerShell* below.
+3. Open the file. If Windows shows *Windows protected your PC*, select **More info**, then **Run anyway**. The installer has no code signature yet. If Windows *Smart App Control* blocks it with no **Run anyway**, use *One line of PowerShell* below.
 4. Select **Next**. Select the paper sources of the scanner. For an Epson DS-410, select *A feeder only*.
 5. Keep the check box *Download the portable NAPS2* on. Select **Install**.
 6. On the last page, read the notes. Keep *Open the status page* on and select **Finish**.
@@ -62,9 +62,9 @@ JJJ-Scan-Bridge-Setup.exe /VERYSILENT /SOURCES=feeder,duplex
 - `/LOG=<file>`: the log of the installer itself.
 - `unins000.exe /VERYSILENT` in the folder of the bridge uninstalls it, with the settings.
 
-## Install with one line of PowerShell
+## One line of PowerShell: a menu to install and manage the bridge
 
-This installs the bridge without the .exe file. Use it when Windows blocks the installer (*Smart App Control*, a company policy), or for a script. It does the same work as the installer: the same folder, the same settings, the same start at sign-in. It needs no administrator rights.
+This is a tool for the PC of the scanner. One line opens a menu: install or update the bridge, check its status, start or stop it, check or install the dependencies, change the settings, read the logs, uninstall. It needs no .exe, so it works where Windows blocks the installer (*Smart App Control*, a company policy). It does the same work as the installer and as `setup.cmd`: the same folder, the same settings, the same start at sign-in. It needs no administrator rights.
 
 1. Install the driver of the scanner from its maker, as for the installer.
 2. Open **PowerShell** (Start, type `powershell`). Copy this line, paste it, and press Enter:
@@ -73,36 +73,54 @@ This installs the bridge without the .exe file. Use it when Windows blocks the i
 irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1 | iex
 ```
 
-3. Read the lines. Expect *Done. JJJ Scan Bridge is installed.* Then open `http://127.0.0.1:47826/`: the status page says *The bridge is on and ready*.
+3. A menu opens. Type `1` and press Enter (**Install or update**). Read the lines. Expect *Done. JJJ Scan Bridge is installed.*
+4. Choose `2` (**Check status**), or open `http://127.0.0.1:47826/`: the status page says *The bridge is on and ready*.
 
 From a Command Prompt (cmd), use: `powershell -NoProfile -Command "irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1 | iex"`.
 
-What the script does:
+The menu:
 
-1. Asks GitHub for the latest release, downloads `jjj-scan-bridge-<version>.zip` and its `.sha256`, and compares the SHA-256. A zip that does not match is never used.
-2. Uses Node.js 20 or later if the PC has it. If not, it downloads a portable one from nodejs.org (SHA-256 checked, run once).
-3. Runs the setup program: install, the portable NAPS2 (when the PC has none), start.
-4. Deletes its temporary folder.
+| Choice | What it does | Needs the bridge installed |
+| --- | --- | --- |
+| 1 Install or update | Downloads the latest release, checks its SHA-256, installs it, gets the portable NAPS2 and the receipt settings, starts the bridge. An update keeps the settings and the logs. | No |
+| 2 Check status | Installed or not, on or off, the start at sign-in, Node.js, NAPS2, the scanners. | Yes |
+| 3 Start, 4 Stop | Starts or stops the bridge. | Yes |
+| 5 Check dependencies | Looks for Node.js, NAPS2 and the scanner. | Yes |
+| 6 Install or repair dependencies | Downloads the portable NAPS2 (SHA-256 checked) and saves the receipt settings. | Yes |
+| 7 Receipt settings only | TWAIN for an Epson DS scanner, a receipt-long page, Auto-crop. | Yes |
+| 8 Show or change the settings | Opens the setup menu of the bridge, where menu 7 changes the settings. | Yes |
+| 9 Check logs | The last lines of the log. | Yes |
+| U Uninstall | Asks, then removes the bridge. You can keep the settings and the logs. | Yes |
 
-To update, run the same line again. The settings and the logs stay. To uninstall, open the setup menu (`%LOCALAPPDATA%\JJJ Scan Bridge\app\setup.cmd`) and type `6`.
+Every choice but 1 runs the setup program that the install put on the PC. It downloads nothing. A choice that needs the bridge says so when it is not installed.
 
-Options need a script block, because `| iex` cannot take parameters:
+For a script, name the action and the menu does not open:
 
 ```
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1))) -Sources feeder,duplex -NoNaps2
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1))) -Action status
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1))) -Action stop
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1))) -Action settings -SetupArgs "--backup on --keep-days 30"
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1))) -Action uninstall -Yes
 ```
+
+`| iex` cannot take parameters, so a script block is used. The exit code of the action comes back when the script runs as a file (`-File install.ps1`): for `status`, 0 means installed and on.
 
 | Option | What it does | Environment variable |
 | --- | --- | --- |
+| `-Action <name>` | `menu`, `install`, `status`, `start`, `stop`, `deps`, `deps-install`, `receipts`, `settings`, `logs`, `uninstall`. Without it: the menu, unless an install option is given. | `JJJ_ACTION` |
+| `-SetupArgs "<flags>"` | More flags for the setup program, for example `--lines 100` for `logs`, or the settings for `settings`. The list is in *The setup program*. | `JJJ_SETUP_ARGS` |
+| `-Yes` | `uninstall`: do not ask. Without it, a script gets an error, not a question. | `JJJ_YES=1` |
 | `-Version 0.4.1` | Install this release, not the latest. | `JJJ_VERSION` |
-| `-Sources feeder,duplex` | The paper sources of the scanner (a feeder only). Without it, the setting stays as it is. | `JJJ_SOURCES` |
-| `-NoNaps2` | Do not download the portable NAPS2. | `JJJ_NO_NAPS2=1` |
-| `-NoStart` | Do not start the bridge. | `JJJ_NO_START=1` |
-| `-NoAutostart` | Do not save the start at sign-in. | `JJJ_NO_AUTOSTART=1` |
+| `-Sources feeder,duplex` | Install: the paper sources of the scanner (a feeder only). Without it, the setting stays as it is. | `JJJ_SOURCES` |
+| `-NoNaps2` | Install: do not download the portable NAPS2. | `JJJ_NO_NAPS2=1` |
+| `-NoStart` | Install: do not start the bridge. | `JJJ_NO_START=1` |
+| `-NoAutostart` | Install: do not save the start at sign-in. | `JJJ_NO_AUTOSTART=1` |
 | `-From <zip or folder>` | Install from a zip or a folder on this PC: no download (an offline PC, a test). | — |
 | `-Ref main` | Install a branch or tag of the repository. **No SHA-256 check**: use it to test a change only. | — |
 
-About trust: a line that runs a script from the internet trusts that script. Read [install.ps1](install.ps1) first: it is short. To pin it to one version, use the address of a tag, for example `https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/v0.4.1/install.ps1`. The script installs only a zip whose SHA-256 matches the one that the same release lists.
+An install option (`-Version`, `-Sources`, `-NoNaps2`, `-NoStart`, `-NoAutostart`, `-From`, `-Ref`) without `-Action` installs at once, without the menu. So does a run with no console (input from a file or a pipe).
+
+About trust: a line that runs a script from the internet trusts that script. Read [install.ps1](install.ps1) first: it is short. To pin it to one version, use the address of a tag, for example `https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/v0.4.1/install.ps1`. The install uses only a zip whose SHA-256 matches the one that the same release lists.
 
 Windows Smart App Control checks scripts too. This way is not tested with it on. If Windows blocks the line, or the paper hint says *Not known* (the feeder check uses a PowerShell script that Windows can limit), tell us in an issue, with the message.
 
@@ -397,7 +415,7 @@ For this PC only, without an `Origin`:
 - `core/naps2.mjs` — the NAPS2 driver. `core/simulated.mjs` — the simulated scanner. `core/backup.mjs` — the copy of the scans.
 - `core/config.mjs` — the settings, the version and the protocol number.
 - `installer/jjj-scan-bridge.iss` — the Windows installer (Inno Setup 6). It brings a portable Node.js and runs `setup/setup.mjs`: it does no install work of its own.
-- `install.ps1` — the one line of PowerShell: it downloads the zip of a release, checks its SHA-256, and runs `setup/setup.mjs`.
+- `install.ps1` — the one line of PowerShell: a menu (install or update, status, start, stop, dependencies, settings, logs, uninstall). Install downloads the zip of a release, checks its SHA-256, and runs `setup/setup.mjs`; the other choices run the installed `setup/setup.mjs`.
 - `setup.cmd` — finds Node.js (or gets a portable copy with `setup/get-node.ps1`), then opens `setup/setup.mjs` (the menu). `setup/lib.mjs` — the work of the setup.
 - `scripts/feeder-status.ps1` — asks WIA if paper is in the feeder. It changes nothing.
 - `fixtures/` — the two sample pages of the simulated scanner.
@@ -411,7 +429,7 @@ npm run test:installer    the same with the Windows installer: node test/install
 ```
 
 - The workflow `.github/workflows/installer.yml` builds the installer with Inno Setup and runs `test:installer` on Windows.
-- The workflow `.github/workflows/test.yml` also runs `install.ps1` on Windows (job `script-installer`): install, an update, uninstall.
+- The workflow `.github/workflows/test.yml` also runs `install.ps1` on Windows (job `script-installer`): install, its actions, an update, uninstall.
 - `test/installer.test.mjs` (in `npm test`) checks that the installer and the setup program agree: the files, the commands, the paper sources.
 
 - The workflow `.github/workflows/test.yml` runs both on Windows and Linux for each push and pull request.
