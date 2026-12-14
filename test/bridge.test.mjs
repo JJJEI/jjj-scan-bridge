@@ -410,9 +410,26 @@ test("Auto Scan: a scanner without a feeder sensor gets a scan try; a try with n
 });
 
 test("Auto Scan: a scan without wait is the Manual Scan of before", async (t) => {
-  const { post } = await bridgeFor(t, { simulated: { delayMs: 5, paper: "empty", pages: { feeder: 1 } } });
+  const { post } = await bridgeFor(t, { simulated: { delayMs: 400, paper: "empty", pages: { feeder: 1 } } }); // long enough that the first scan still runs at the second request
   assert.equal((await post({ wait: false })).body.state, "scanning");
   assert.equal((await post({ wait: "yes" })).r.status, 409, "only wait: true waits; the scan before still runs");
+});
+
+test("two scans started at the same moment: one runs, the other gets 409 busy", async (t) => {
+  const { post } = await bridgeFor(t, { simulated: { delayMs: 200, pages: { feeder: 1 } } });
+  const codes = (await Promise.all([post({}), post({}), post({ wait: true })])).map((x) => x.r.status).sort();
+  assert.deepEqual(codes, [201, 409, 409]);
+});
+
+test("the status and the status page read the feeder sensor at most once in 2 seconds", async (t) => {
+  let reads = 0;
+  const config = loadConfig({ over: { driver: "simulated" } });
+  const sim = simulatedDriver(config);
+  const driver = { ...sim, paper: async () => { reads += 1; return "ready"; } };
+  const { call, base } = await bridgeFor(t, {}, { driver });
+  for (let i = 0; i < 3; i++) assert.equal((await call("/v1/status")).body.paper, "ready");
+  await fetch(base + "/");
+  assert.equal(reads, 1);
 });
 
 // ---- the local copy of the scans ----

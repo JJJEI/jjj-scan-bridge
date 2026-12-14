@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { BridgeError } from "./errors.mjs";
 
 const PAPER_SCRIPT = fileURLToPath(new URL("../scripts/feeder-status.ps1", import.meta.url));
+let paperScript = ""; // feeder-status.ps1, read once
 const BIT_DEPTH = { color: "color", gray: "gray", bw: "bw" };
 
 /** Runs a program; resolves with { code, out, err }. A program that cannot start rejects with `missing`. */
@@ -79,7 +80,7 @@ export function naps2Driver(config) {
       if (!p.command && process.platform !== "win32") return "unknown";
       try {
         const command = p.command || "powershell.exe";
-        const args = p.command ? [...(p.commandArgs || [])] : ["-NoProfile", "-NonInteractive", "-Command", readFileSync(PAPER_SCRIPT, "utf8")];
+        const args = p.command ? [...(p.commandArgs || [])] : ["-NoProfile", "-NonInteractive", "-Command", (paperScript ||= readFileSync(PAPER_SCRIPT, "utf8"))];
         const r = await run(command, args, { timeoutMs: (p.timeoutSeconds || 5) * 1000, env: { JJJ_SCAN_DEVICE: device || "" } });
         const word = r.out.trim().split(/\s+/).pop();
         return ["ready", "empty"].includes(word) ? word : "unknown";

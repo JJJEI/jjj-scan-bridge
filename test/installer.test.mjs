@@ -25,6 +25,26 @@ const section = (name) => {
 };
 const setting = (name) => section("Setup").find((l) => l.startsWith(`${name}=`))?.slice(name.length + 1);
 
+test("install.ps1 runs the same setup commands as the installer, and the release makes the zip that it downloads", () => {
+  const PS = read("install.ps1");
+  assert.match(PS, /'install', '--no-start'/);
+  assert.match(PS, /deps --install/);
+  assert.match(PS, /\$installed start/);
+  assert.match(PS, /\(feeder\|duplex\|glass\)/, "the same paper sources as the setup program");
+  assert.match(PS, /jjj-scan-bridge-\$v\.zip/);
+  assert.match(FLOW, /jjj-scan-bridge-\$v\.zip/, "the workflow attaches the zip that install.ps1 asks for");
+  assert.match(FLOW, /jjj-scan-bridge-\$v\.zip\.sha256/);
+  assert.doesNotMatch(PS, /[^\x00-\x7f]/, "plain ASCII: Windows PowerShell 5.1 reads a file without a mark as ANSI");
+  for (const a of ["menu", "install", "status", "start", "stop", "deps", "deps-install", "receipts", "settings", "logs", "uninstall"]) assert.match(PS, new RegExp(`['" ,(]${a}['" ,)]`), `install.ps1 knows the action ${a}`);
+  assert.match(PS, /function Show-JJJTui/, "the menu with the arrow keys");
+  assert.match(PS, /function Show-JJJTextMenu/, "and the numbered menu for a pipe or a small window");
+  assert.match(PS, /\[switch\]\$Plain/);
+  assert.match(PS, /Action = 'exit'/, "Exit is a row of the menu, so the arrow keys reach it");
+  assert.match(PS, /function Invoke-JJJSpinner/, "a loading indicator");
+  assert.match(PS, /finally \{[^}]*Clear-Host/, "leaving the menu clears the screen");
+  assert.match(read("README.md"), /irm https:\/\/raw\.githubusercontent\.com\/JJJEI\/jjj-scan-bridge\/main\/install\.ps1 \| iex/);
+});
+
 test("the installer brings every file that the setup program copies (FILES in setup/lib.mjs)", () => {
   const brought = section("Files").map((l) => /^Source:\s*"\.\.\\([^"\\*]+)(?:\\\*)?";\s*DestDir:\s*"\{tmp\}\\bridge/.exec(l)?.[1]).filter(Boolean);
   assert.deepEqual([...brought].sort(), [...FILES].sort());
