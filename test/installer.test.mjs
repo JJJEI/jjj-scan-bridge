@@ -39,6 +39,9 @@ test("install.ps1 runs the same setup commands as the installer, and the release
   assert.match(PS, /function Show-JJJTui/, "the menu with the arrow keys");
   assert.match(PS, /function Show-JJJTextMenu/, "and the numbered menu for a pipe or a small window");
   assert.match(PS, /\[switch\]\$Plain/);
+  assert.match(PS, /Action = 'exit'/, "Exit is a row of the menu, so the arrow keys reach it");
+  assert.match(PS, /function Invoke-JJJSpinner/, "a loading indicator");
+  assert.match(PS, /finally \{[^}]*Clear-Host/, "leaving the menu clears the screen");
   assert.match(read("README.md"), /irm https:\/\/raw\.githubusercontent\.com\/JJJEI\/jjj-scan-bridge\/main\/install\.ps1 \| iex/);
 });
 

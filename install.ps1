@@ -225,6 +225,7 @@ $MENU = @(
   [pscustomobject]@{ Key = '8'; Label = 'Show or change the settings'; Action = 'settings'; Hint = 'Show the settings. Flags change them (-SetupArgs).' }
   [pscustomobject]@{ Key = '9'; Label = 'Check logs'; Action = 'logs'; Hint = 'The last lines of the log of the bridge.' }
   [pscustomobject]@{ Key = 'U'; Label = 'Uninstall'; Action = 'uninstall'; Hint = 'Remove the bridge from this PC. You can keep settings and logs.' }
+  [pscustomobject]@{ Key = '0'; Label = 'Exit'; Action = 'exit'; Hint = 'Leave the menu. The bridge stays as it is.' }
 )
 
 # The installed version, and if the bridge answers: for the head of the menu. Never throws; takes 2 seconds at most.
@@ -239,6 +240,29 @@ function Get-JJJState {
   return [pscustomobject]@{ Version = $version; On = $on; Port = $port }
 }
 
+# A spinner while a command runs in the background (a runspace). `Functions`: the functions that the command needs.
+# Returns what the command returns. A pipe (a test) gets no spinner.
+function Invoke-JJJSpinner([string]$Text, [string]$Command, [string[]]$Functions) {
+  $defs = ($Functions | ForEach-Object { "function $_ {" + (Get-Command $_).Definition + "}" }) -join "`n"
+  $ps = [powershell]::Create()
+  [void]$ps.AddScript("$defs`n$Command")
+  $h = $ps.BeginInvoke()
+  $show = (-not [Console]::IsOutputRedirected) -or ($env:JJJ_SPINNER -eq "1") # JJJ_SPINNER=1: show it in a pipe too (a test)
+  try {
+    $frames = '|', '/', '-', '\'
+    $i = 0
+    while (-not $h.IsCompleted) {
+      if ($show) { Write-Host -NoNewline ("`r  $($frames[$i % 4]) $Text") -ForegroundColor Cyan }
+      $i++
+      Start-Sleep -Milliseconds 100
+    }
+    if ($show) { Write-Host -NoNewline ("`r" + (' ' * ($Text.Length + 6)) + "`r") }
+    $result = $ps.EndInvoke($h)
+  } finally { $ps.Dispose() }
+  return ($result | Select-Object -First 1)
+}
+function Get-JJJStateWithSpinner { return (Invoke-JJJSpinner 'Loading ...' 'Get-JJJState' @('Get-JJJHome', 'Get-JJJState')) }
+
 # The numbered menu: for a window that is too small, a pipe, or -Plain.
 function Show-JJJTextMenu {
   while ($true) {
@@ -246,7 +270,6 @@ function Show-JJJTextMenu {
     Write-Host '  JJJ Scan Bridge' -ForegroundColor Cyan
     Write-Host '  ---------------'
     foreach ($m in $MENU) { Write-Host ("   {0}   {1}" -f $m.Key, $m.Label) }
-    Write-Host '   0   Exit'
     Write-Host ''
     try { $pick = (Read-Host '  Type a number, then press Enter').Trim().ToUpper() } catch { break }
     if (-not $pick -or $pick -eq '0' -or $pick -eq 'Q') { break }
@@ -260,7 +283,8 @@ function Show-JJJTextMenu {
 
 # One key as a word: UP DOWN HOME END ENTER ESC, or the letter or digit in capitals. JJJ_TUI_KEYS (for example
 # "DOWN,ENTER,ESC") gives the keys without a keyboard: for tests. When the list is used up, the key is ESC.
-$script:JJJKeys = if ($env:JJJ_TUI_KEYS) { @($env:JJJ_TUI_KEYS -split ',' | ForEach-Object { $_.Trim().ToUpper() }) } else { $null }
+$script:JJJKeys = $null
+if ($env:JJJ_TUI_KEYS) { $script:JJJKeys = @($env:JJJ_TUI_KEYS -split ',' | ForEach-Object { $_.Trim().ToUpper() }) } # an array, also for one key
 function Read-JJJKey {
   if ($null -ne $script:JJJKeys) {
     if ($script:JJJKeys.Count -eq 0) { return 'ESC' }
@@ -278,8 +302,9 @@ function Read-JJJKey {
 function Show-JJJTui {
   $w = 72
   $sel = 0; $done = $false
-  $state = Get-JJJState
   $canPlace = -not [Console]::IsOutputRedirected # a pipe (a test) gets the lines one after the other
+  if ($canPlace) { Clear-Host }
+  $state = Get-JJJStateWithSpinner
   $row = {
     param([string]$Text, [string]$Fg = 'Gray', [string]$Bg = '')
     $p = @{ Object = $Text.PadRight($w).Substring(0, $w); ForegroundColor = $Fg }
@@ -298,14 +323,13 @@ function Show-JJJTui {
       $m = $MENU[$i]
       if ($i -eq $sel) { & $row ("  > {0}  {1}" -f $m.Key, $m.Label) 'Black' 'Cyan' } else { & $row ("    {0}  {1}" -f $m.Key, $m.Label) 'Gray' }
     }
-    & $row ('    0  Exit') 'Gray'
     & $row $rule 'DarkGray'
     & $row (& $boxed $MENU[$sel].Hint) 'White'
     & $row $rule 'DarkGray'
     & $row '  Up/Down: move   Enter: select   1-9, U: jump to a choice   Esc: exit' 'DarkGray'
   }
   try {
-    if ($canPlace) { [Console]::CursorVisible = $false; Clear-Host }
+    if ($canPlace) { [Console]::CursorVisible = $false }
     while (-not $done) {
       if ($canPlace) { [Console]::SetCursorPosition(0, 0) }
       & $frame
@@ -317,7 +341,7 @@ function Show-JJJTui {
         '^HOME$' { $sel = 0 }
         '^END$' { $sel = $MENU.Count - 1 }
         '^(ESC|Q|0)$' { $done = $true }
-        '^ENTER$' { $run = $MENU[$sel] }
+        '^ENTER$' { if ($MENU[$sel].Action -eq 'exit') { $done = $true } else { $run = $MENU[$sel] } }
         default { $hit = $MENU | Where-Object { $_.Key -eq $k } | Select-Object -First 1; if ($hit) { $sel = [array]::IndexOf($MENU, $hit); $run = $hit } }
       }
       if ($run) {
@@ -326,13 +350,17 @@ function Show-JJJTui {
         Write-Host ''
         Write-Host '  Press any key to go back to the menu ...' -ForegroundColor DarkGray
         [void](Read-JJJKey)
-        $state = Get-JJJState
+        if ($canPlace) { Clear-Host }
+        $state = Get-JJJStateWithSpinner
         if ($canPlace) { [Console]::CursorVisible = $false; Clear-Host }
       }
     }
   }
-  finally { if ($canPlace) { [Console]::CursorVisible = $true } }
-  Write-Host ''
+  finally {
+    # Leaving the menu (Exit, Esc, or an error) clears the screen: no last frame stays behind.
+    if ($canPlace) { Clear-Host; [Console]::CursorVisible = $true }
+  }
+  if (-not $canPlace) { Write-Host '' }
   return 0
 }
 

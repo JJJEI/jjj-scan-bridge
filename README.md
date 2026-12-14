@@ -73,7 +73,7 @@ This is a tool for the PC of the scanner. One line opens a menu that you use wit
 irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1 | iex
 ```
 
-3. A menu opens. The top line says if the bridge is installed and on. Move with the **Up** and **Down** arrow keys and press **Enter**, or press a number or a letter to go straight to a choice. Choose **Install or update** (`1`). Read the lines. Expect *Done. JJJ Scan Bridge is installed.* Press a key to go back to the menu. **Esc** leaves it.
+3. A menu opens. The top line says if the bridge is installed and on. Move with the **Up** and **Down** arrow keys and press **Enter**, or press a number or a letter to go straight to a choice. Choose **Install or update** (`1`). Read the lines. Expect *Done. JJJ Scan Bridge is installed.* Press a key to go back to the menu. Choose **Exit** (the last row) or press **Esc** to leave: the screen is cleared. A small spinner shows while the menu checks the bridge.
 4. Choose **Check status** (`2`), or open `http://127.0.0.1:47826/`: the status page says *The bridge is on and ready*.
 
 From a Command Prompt (cmd), use: `powershell -NoProfile -Command "irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1 | iex"`.

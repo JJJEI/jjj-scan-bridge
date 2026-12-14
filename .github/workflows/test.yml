@@ -97,11 +97,12 @@ jobs:
         run: |
           $env:JJJ_SCAN_BRIDGE_HOME = "$env:RUNNER_TEMP\bridge-home4"
           $env:JJJ_TUI = '1'
-          $env:JJJ_TUI_KEYS = 'DOWN,ENTER,ENTER,ESC'   # move to Check status, run it, go back, leave
+          $env:JJJ_TUI_KEYS = 'DOWN,ENTER,ENTER,END,ENTER'   # move to Check status, run it, go back, move to Exit (the last row), select it
           $out = powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Action menu | Out-String
           if ($LASTEXITCODE -ne 0) { throw "the menu must end with exit code 0, got $LASTEXITCODE" }
           if ($out -notmatch '>\s+2\s+Check status') { throw 'the arrow key did not move to Check status' }
           if ($out -notmatch 'not installed on this PC') { throw 'Check status did not run' }
+          if ($out -notmatch '>\s+0\s+Exit') { throw 'Exit is not a row that the arrow keys reach' }
 
   portable:
     # The portable dependencies, for real: Node.js from nodejs.org and NAPS2 from its GitHub releases.
