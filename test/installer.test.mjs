@@ -45,6 +45,15 @@ test("install.ps1 runs the same setup commands as the installer, and the release
   assert.match(read("README.md"), /irm https:\/\/raw\.githubusercontent\.com\/JJJEI\/jjj-scan-bridge\/main\/install\.ps1 \| iex/);
 });
 
+test("install.ps1 uninstall keeps the settings unless the admin says no", () => {
+  const PS = read("install.ps1");
+  assert.match(PS, /\[switch\]\$KeepSettings/, "-KeepSettings for a script");
+  assert.match(PS, /JJJ_KEEP_SETTINGS/, "and its environment variable for | iex");
+  assert.match(PS, /if \(\$Yes\) \{ if \(\$KeepSettings\) \{ \$words \+= ' --keep-settings' \} \}/, "-Yes -KeepSettings passes --keep-settings");
+  assert.match(PS, /Confirm-JJJ 'Keep the settings and the logs\?' \$true/, "the question keeps them when the admin presses Enter");
+  assert.match(PS, /if \(\$a -match '\^\\s\*\$'\) \{ return \$Default \}/, "Enter alone gives the default answer");
+});
+
 test("the installer brings every file that the setup program copies (FILES in setup/lib.mjs)", () => {
   const brought = section("Files").map((l) => /^Source:\s*"\.\.\\([^"\\*]+)(?:\\\*)?";\s*DestDir:\s*"\{tmp\}\\bridge/.exec(l)?.[1]).filter(Boolean);
   assert.deepEqual([...brought].sort(), [...FILES].sort());

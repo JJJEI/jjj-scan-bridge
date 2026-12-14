@@ -73,8 +73,17 @@ jobs:
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 -From "$pwd" -NoNaps2
           if ($LASTEXITCODE -ne 0) { exit 1 }
           if ((Get-Content "$env:JJJ_SCAN_BRIDGE_HOME\config.json" -Raw) -notmatch 'duplex') { throw 'an update must keep the settings' }
-          node "$env:JJJ_SCAN_BRIDGE_HOME\app\setup\setup.mjs" uninstall --yes
+          # uninstall -Yes -KeepSettings: the program goes, the settings stay
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Action uninstall -Yes -KeepSettings
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (Test-Path "$env:JJJ_SCAN_BRIDGE_HOME\app") { throw 'uninstall must remove the program' }
+          if ((Get-Content "$env:JJJ_SCAN_BRIDGE_HOME\config.json" -Raw) -notmatch 'duplex') { throw 'uninstall -KeepSettings must keep the settings' }
+          # install again from the kept settings, then remove all
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 -From "$pwd" -NoNaps2 -NoStart
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Action uninstall -Yes
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if (Test-Path "$env:JJJ_SCAN_BRIDGE_HOME\config.json") { throw 'uninstall -Yes without -KeepSettings removes the settings' }
       - name: a bad -Sources value stops the install
         shell: pwsh
         run: |

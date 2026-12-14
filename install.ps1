@@ -23,6 +23,7 @@ param(
   [string]$Action = '',         # menu | install | status | start | stop | deps | deps-install | receipts | settings | logs | uninstall
   [string]$SetupArgs = '',      # more flags for the setup program, for example: -Action settings -SetupArgs "--backup on --keep-days 30"
   [switch]$Yes,                 # -Action uninstall: do not ask
+  [switch]$KeepSettings,        # -Action uninstall -Yes: keep the settings and the logs (the question keeps them by default)
   [switch]$Plain,               # the numbered menu, not the one with the arrow keys
   [string]$Version = '',        # install: a release, for example 0.4.1 (default: the latest release)
   [string]$Ref = '',            # install: a branch or tag of the repository, for example main: NO SHA-256 check (a test of a change)
@@ -40,6 +41,7 @@ if (-not $SetupArgs -and $env:JJJ_SETUP_ARGS) { $SetupArgs = $env:JJJ_SETUP_ARGS
 if (-not $Version -and $env:JJJ_VERSION) { $Version = $env:JJJ_VERSION }
 if (-not $Sources -and $env:JJJ_SOURCES) { $Sources = $env:JJJ_SOURCES }
 if ($env:JJJ_YES -eq '1') { $Yes = [switch]$true }
+if ($env:JJJ_KEEP_SETTINGS -eq '1') { $KeepSettings = [switch]$true }
 if ($env:JJJ_NO_NAPS2 -eq '1') { $NoNaps2 = [switch]$true }
 if ($env:JJJ_NO_START -eq '1') { $NoStart = [switch]$true }
 if ($env:JJJ_NO_AUTOSTART -eq '1') { $NoAutostart = [switch]$true }
@@ -185,17 +187,22 @@ function Invoke-JJJSetup([string]$Words) {
   return [int]$p.ExitCode
 }
 
-function Confirm-JJJ([string]$Question) {
-  try { $a = Read-Host "  $Question (y/N)" } catch { return $false }
+# `Default`: the answer for Enter alone. The question shows it in capitals: (y/N) or (Y/n).
+function Confirm-JJJ([string]$Question, [bool]$Default = $false) {
+  $hint = if ($Default) { '(Y/n)' } else { '(y/N)' }
+  try { $a = Read-Host "  $Question $hint" } catch { return $Default }
+  if ($a -match '^\s*$') { return $Default }
   return ($a -match '^\s*y')
 }
 
 function Invoke-JJJUninstall {
   $words = 'uninstall --yes'
-  if (-not $Yes) {
-    if ([Console]::IsInputRedirected) { Write-Host '  To uninstall without a question, add -Yes.' -ForegroundColor Red; return 1 }
+  if ($Yes) { if ($KeepSettings) { $words += ' --keep-settings' } }
+  else {
+    if ([Console]::IsInputRedirected) { Write-Host '  To uninstall without a question, add -Yes (and -KeepSettings to keep the settings and the logs).' -ForegroundColor Red; return 1 }
     if (-not (Confirm-JJJ 'Remove JJJ Scan Bridge from this PC?')) { Say 'Nothing was removed.'; return 0 }
-    if (Confirm-JJJ 'Keep the settings and the logs?') { $words += ' --keep-settings' }
+    # Enter alone keeps them: an uninstall before a new install must not lose the settings by mistake.
+    if (Confirm-JJJ 'Keep the settings and the logs?' $true) { $words += ' --keep-settings' }
   }
   return Invoke-JJJSetup $words
 }
@@ -224,7 +231,7 @@ $MENU = @(
   [pscustomobject]@{ Key = '7'; Label = 'Receipt settings only'; Action = 'receipts'; Hint = 'TWAIN for an Epson DS scanner, a receipt-long page, Auto-crop.' }
   [pscustomobject]@{ Key = '8'; Label = 'Show or change the settings'; Action = 'settings'; Hint = 'Show the settings. Flags change them (-SetupArgs).' }
   [pscustomobject]@{ Key = '9'; Label = 'Check logs'; Action = 'logs'; Hint = 'The last lines of the log of the bridge.' }
-  [pscustomobject]@{ Key = 'U'; Label = 'Uninstall'; Action = 'uninstall'; Hint = 'Remove the bridge from this PC. You can keep settings and logs.' }
+  [pscustomobject]@{ Key = 'U'; Label = 'Uninstall'; Action = 'uninstall'; Hint = 'Remove the bridge. It asks; Enter keeps the settings and logs.' }
   [pscustomobject]@{ Key = '0'; Label = 'Exit'; Action = 'exit'; Hint = 'Leave the menu. The bridge stays as it is.' }
 )
 

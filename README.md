@@ -88,9 +88,9 @@ The menu:
 | 5 Check dependencies | Looks for Node.js, NAPS2 and the scanner. | Yes |
 | 6 Install or repair dependencies | Downloads the portable NAPS2 (SHA-256 checked) and saves the receipt settings. | Yes |
 | 7 Receipt settings only | TWAIN for an Epson DS scanner, a receipt-long page, Auto-crop. | Yes |
-| 8 Show or change the settings | Opens the setup menu of the bridge, where menu 7 changes the settings. | Yes |
+| 8 Show or change the settings | Shows the settings. To change them, run the action `settings` with flags (`-SetupArgs`, below), or open `setup.cmd` in the folder of the bridge and choose **Settings**. | Yes |
 | 9 Check logs | The last lines of the log. | Yes |
-| U Uninstall | Asks, then removes the bridge. You can keep the settings and the logs. | Yes |
+| U Uninstall | Asks, then removes the bridge. The second question keeps the settings and the logs: press Enter to keep them, or type `n` to remove them too. | Yes |
 
 Every choice but 1 runs the setup program that the install put on the PC. It downloads nothing. A choice that needs the bridge says so when it is not installed.
 
@@ -100,7 +100,7 @@ For a script, name the action and the menu does not open:
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1))) -Action status
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1))) -Action stop
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1))) -Action settings -SetupArgs "--backup on --keep-days 30"
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1))) -Action uninstall -Yes
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1))) -Action uninstall -Yes -KeepSettings
 ```
 
 `| iex` cannot take parameters, so a script block is used. The exit code of the action comes back when the script runs as a file (`-File install.ps1`): for `status`, 0 means installed and on.
@@ -110,7 +110,8 @@ For a script, name the action and the menu does not open:
 | `-Action <name>` | `menu`, `install`, `status`, `start`, `stop`, `deps`, `deps-install`, `receipts`, `settings`, `logs`, `uninstall`. Without it: the menu, unless an install option is given. | `JJJ_ACTION` |
 | `-SetupArgs "<flags>"` | More flags for the setup program, for example `--lines 100` for `logs`, or the settings for `settings`. The list is in *The setup program*. | `JJJ_SETUP_ARGS` |
 | `-Plain` | The menu as a numbered list (type a number, press Enter), not with the arrow keys. A small window (less than 76 columns or 26 lines), a pipe and a run without a console get the list too. | `JJJ_PLAIN=1` |
-| `-Yes` | `uninstall`: do not ask. Without it, a script gets an error, not a question. | `JJJ_YES=1` |
+| `-Yes` | `uninstall`: do not ask. Without it, a script gets an error, not a question. `-Yes` alone removes the settings and the logs too. | `JJJ_YES=1` |
+| `-KeepSettings` | `uninstall -Yes`: keep the settings and the logs (`config.json`, `logs`). A later install uses them again. | `JJJ_KEEP_SETTINGS=1` |
 | `-Version 0.4.1` | Install this release, not the latest. | `JJJ_VERSION` |
 | `-Sources feeder,duplex` | Install: the paper sources of the scanner (a feeder only). Without it, the setting stays as it is. | `JJJ_SOURCES` |
 | `-NoNaps2` | Install: do not download the portable NAPS2. | `JJJ_NO_NAPS2=1` |
@@ -120,6 +121,13 @@ For a script, name the action and the menu does not open:
 | `-Ref main` | Install a branch or tag of the repository. **No SHA-256 check**: use it to test a change only. | — |
 
 An install option (`-Version`, `-Sources`, `-NoNaps2`, `-NoStart`, `-NoAutostart`, `-From`, `-Ref`) without `-Action` installs at once, without the menu. So does a run with no console (input from a file or a pipe).
+
+What the menu changes, and what it keeps:
+
+- **Install or update** keeps `config.json` and the logs. It stops the bridge, replaces the `app` folder, and starts the bridge again. Bad JSON in `config.json` stops the install before a file changes. `-Sources` changes only the paper sources.
+- **Uninstall** asks twice. Enter at the second question keeps the settings and the logs. Only `n`, or `-Yes` without `-KeepSettings`, removes them.
+- It writes only in `%LOCALAPPDATA%\JJJ Scan Bridge`, the start at sign-in of this user (`HKCU\...\Run`) and a temporary folder that it deletes.
+- It needs no npm packages and no administrator rights. Node.js and NAPS2 are portable copies in the `deps` folder (SHA-256 checked), or a Node.js 20 or later that the PC already has.
 
 About trust: a line that runs a script from the internet trusts that script. Read [install.ps1](install.ps1) first: it is short. To pin it to one version, use the address of a tag, for example `https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/v0.4.1/install.ps1`. The install uses only a zip whose SHA-256 matches the one that the same release lists.
 
