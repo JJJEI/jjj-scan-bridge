@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.4.1 — not released yet
+## 0.4.1 — 2026-12-14
 
-*Fixed on 2026-12-14, in `install.ps1` only (it is read from GitHub, so the fix needs no new release): the first version read the `.sha256` file of a release as bytes and refused every download (`expected 48`). The workflow `installer` now installs each new release with `install.ps1` after it is made (job `verify-release`).*
+*Fixed on 2026-12-14, after the release, in `install.ps1` only (the one-line install reads it from `main`, so the fix needs no new release): the first version read the `.sha256` file of a release as bytes and refused every download (`expected 48`). The uninstall change below is also in `install.ps1` on `main` only. The tag `v0.4.1` still holds the first `install.ps1`: do not pin to it. The workflow `installer` now installs each new release with `install.ps1` after it is made (job `verify-release`).*
 
 A one-line install for PCs that block the .exe, and two fixes from a review of the code. No change for the web app: the protocol number stays 1, and `features` is the same.
 

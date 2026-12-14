@@ -129,7 +129,7 @@ What the menu changes, and what it keeps:
 - It writes only in `%LOCALAPPDATA%\JJJ Scan Bridge`, the start at sign-in of this user (`HKCU\...\Run`) and a temporary folder that it deletes.
 - It needs no npm packages and no administrator rights. Node.js and NAPS2 are portable copies in the `deps` folder (SHA-256 checked), or a Node.js 20 or later that the PC already has.
 
-About trust: a line that runs a script from the internet trusts that script. Read [install.ps1](install.ps1) first: it is short. To pin it to one version, use the address of a tag, for example `https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/v0.4.1/install.ps1`. The install uses only a zip whose SHA-256 matches the one that the same release lists.
+About trust: a line that runs a script from the internet trusts that script. Read [install.ps1](install.ps1) first: it is short. To pin it to one version, use the address of a commit or of a tag after `v0.4.1`, for example `https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/<commit>/install.ps1`. Do not pin to the tag `v0.4.1`: its `install.ps1` refuses every download in Windows PowerShell 5.1. The install uses only a zip whose SHA-256 matches the one that the same release lists.
 
 Windows Smart App Control checks scripts too. This way is not tested with it on. If Windows blocks the line, or the paper hint says *Not known* (the feeder check uses a PowerShell script that Windows can limit), tell us in an issue, with the message.
 
