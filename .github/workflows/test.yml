@@ -82,6 +82,8 @@ jobs:
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 -From "$pwd" -NoStart -NoAutostart -Sources robot
           if ($LASTEXITCODE -ne 1) { throw "expected exit code 1, got $LASTEXITCODE" }
           if (Test-Path "$env:JJJ_SCAN_BRIDGE_HOME\app") { throw 'nothing may be installed' }
+          # The checks above passed. GitHub ends a pwsh step with the last $LASTEXITCODE, which is the 1 that we expected.
+          exit 0
       - name: the other actions need an installed bridge, and a wrong -Action stops
         shell: pwsh
         run: |
@@ -92,6 +94,8 @@ jobs:
           if ($LASTEXITCODE -ne 1) { throw "a wrong -Action: expected exit code 1, got $LASTEXITCODE" }
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Action uninstall
           if ($LASTEXITCODE -ne 1) { throw "uninstall without -Yes and without a console: expected exit code 1, got $LASTEXITCODE" }
+          # The checks above passed. GitHub ends a pwsh step with the last $LASTEXITCODE, which is the 1 that we expected.
+          exit 0
       - name: the menu with the arrow keys (keys from JJJ_TUI_KEYS, no keyboard)
         shell: pwsh
         run: |
