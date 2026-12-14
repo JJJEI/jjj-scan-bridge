@@ -105,7 +105,11 @@ function Install-JJJScanBridge {
         $zipAsset = $release.assets | Where-Object { $_.name -eq "jjj-scan-bridge-$v.zip" } | Select-Object -First 1
         $sumAsset = $release.assets | Where-Object { $_.name -eq "jjj-scan-bridge-$v.zip.sha256" } | Select-Object -First 1
         if (-not $zipAsset -or -not $sumAsset) { throw "The release $v has no jjj-scan-bridge-$v.zip with its .sha256 (releases before 0.4.1 have none). Use a newer release, or the installer .exe from https://github.com/$Repo/releases" }
-        $want = ([string](Invoke-WebRequest -Uri $sumAsset.browser_download_url @api).Content).Trim().Split()[0].ToLower()
+        # Windows PowerShell 5.1 gives the .sha256 file as bytes (a release file has no text type): decode it, then take the first word.
+        $sumContent = (Invoke-WebRequest -Uri $sumAsset.browser_download_url @api).Content
+        $sumText = if ($sumContent -is [byte[]]) { [Text.Encoding]::ASCII.GetString($sumContent) } else { [string]$sumContent }
+        $want = $sumText.Trim().Split()[0].ToLower()
+        if ($want -notmatch '^[0-9a-f]{64}$') { throw "The .sha256 file of the release is not a SHA-256 ($want). Nothing was installed." }
         Say "Downloading $($zipAsset.name) ..."
         Invoke-WebRequest -Uri $zipAsset.browser_download_url -OutFile $zip @api
         $got = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLower()

@@ -104,3 +104,21 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" dist/JJJ-Scan-Bridge-Setup.exe dist/JJJ-Scan-Bridge-Setup.exe.sha256 "dist/jjj-scan-bridge-$v.zip" "dist/jjj-scan-bridge-$v.zip.sha256" --title "JJJ Scan Bridge $v" --notes-file notes.md
           fi
+  verify-release:
+    # The one line of PowerShell against the release that was just made: the download, the SHA-256 check and the install.
+    # (A file of a release is served as bytes, not as text: the first version of install.ps1 read its .sha256 wrong.)
+    needs: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: install.ps1 installs the new release from GitHub
+        shell: pwsh
+        run: |
+          $v = $env:GITHUB_REF_NAME.TrimStart('v')
+          $env:JJJ_SCAN_BRIDGE_HOME = "$env:RUNNER_TEMP\release-check"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Version $v -NoNaps2 -NoStart -NoAutostart
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $got = (Get-Content "$env:JJJ_SCAN_BRIDGE_HOME\app\package.json" -Raw | ConvertFrom-Json).version
+          if ($got -ne $v) { throw "installed $got, expected $v" }
