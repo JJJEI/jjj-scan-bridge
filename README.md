@@ -64,7 +64,7 @@ JJJ-Scan-Bridge-Setup.exe /VERYSILENT /SOURCES=feeder,duplex
 
 ## One line of PowerShell: a menu to install and manage the bridge
 
-This is a tool for the PC of the scanner. One line opens a menu: install or update the bridge, check its status, start or stop it, check or install the dependencies, change the settings, read the logs, uninstall. It needs no .exe, so it works where Windows blocks the installer (*Smart App Control*, a company policy). It does the same work as the installer and as `setup.cmd`: the same folder, the same settings, the same start at sign-in. It needs no administrator rights.
+This is a tool for the PC of the scanner. One line opens a menu that you use with the keyboard: install or update the bridge, check its status, start or stop it, check or install the dependencies, change the settings, read the logs, uninstall. It needs no .exe, so it works where Windows blocks the installer (*Smart App Control*, a company policy). It does the same work as the installer and as `setup.cmd`: the same folder, the same settings, the same start at sign-in. It needs no administrator rights.
 
 1. Install the driver of the scanner from its maker, as for the installer.
 2. Open **PowerShell** (Start, type `powershell`). Copy this line, paste it, and press Enter:
@@ -73,8 +73,8 @@ This is a tool for the PC of the scanner. One line opens a menu: install or upda
 irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1 | iex
 ```
 
-3. A menu opens. Type `1` and press Enter (**Install or update**). Read the lines. Expect *Done. JJJ Scan Bridge is installed.*
-4. Choose `2` (**Check status**), or open `http://127.0.0.1:47826/`: the status page says *The bridge is on and ready*.
+3. A menu opens. The top line says if the bridge is installed and on. Move with the **Up** and **Down** arrow keys and press **Enter**, or press a number or a letter to go straight to a choice. Choose **Install or update** (`1`). Read the lines. Expect *Done. JJJ Scan Bridge is installed.* Press a key to go back to the menu. **Esc** leaves it.
+4. Choose **Check status** (`2`), or open `http://127.0.0.1:47826/`: the status page says *The bridge is on and ready*.
 
 From a Command Prompt (cmd), use: `powershell -NoProfile -Command "irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1 | iex"`.
 
@@ -109,6 +109,7 @@ For a script, name the action and the menu does not open:
 | --- | --- | --- |
 | `-Action <name>` | `menu`, `install`, `status`, `start`, `stop`, `deps`, `deps-install`, `receipts`, `settings`, `logs`, `uninstall`. Without it: the menu, unless an install option is given. | `JJJ_ACTION` |
 | `-SetupArgs "<flags>"` | More flags for the setup program, for example `--lines 100` for `logs`, or the settings for `settings`. The list is in *The setup program*. | `JJJ_SETUP_ARGS` |
+| `-Plain` | The menu as a numbered list (type a number, press Enter), not with the arrow keys. A small window (less than 76 columns or 26 lines), a pipe and a run without a console get the list too. | `JJJ_PLAIN=1` |
 | `-Yes` | `uninstall`: do not ask. Without it, a script gets an error, not a question. | `JJJ_YES=1` |
 | `-Version 0.4.1` | Install this release, not the latest. | `JJJ_VERSION` |
 | `-Sources feeder,duplex` | Install: the paper sources of the scanner (a feeder only). Without it, the setting stays as it is. | `JJJ_SOURCES` |

@@ -36,6 +36,9 @@ test("install.ps1 runs the same setup commands as the installer, and the release
   assert.match(FLOW, /jjj-scan-bridge-\$v\.zip\.sha256/);
   assert.doesNotMatch(PS, /[^\x00-\x7f]/, "plain ASCII: Windows PowerShell 5.1 reads a file without a mark as ANSI");
   for (const a of ["menu", "install", "status", "start", "stop", "deps", "deps-install", "receipts", "settings", "logs", "uninstall"]) assert.match(PS, new RegExp(`['" ,(]${a}['" ,)]`), `install.ps1 knows the action ${a}`);
+  assert.match(PS, /function Show-JJJTui/, "the menu with the arrow keys");
+  assert.match(PS, /function Show-JJJTextMenu/, "and the numbered menu for a pipe or a small window");
+  assert.match(PS, /\[switch\]\$Plain/);
   assert.match(read("README.md"), /irm https:\/\/raw\.githubusercontent\.com\/JJJEI\/jjj-scan-bridge\/main\/install\.ps1 \| iex/);
 });
 

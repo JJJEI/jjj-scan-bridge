@@ -3,7 +3,8 @@
 #
 #   irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1 | iex
 #
-# That opens a menu (1 = Install or update, 2 = Check status, ...). To skip the menu, name what to do:
+# That opens a menu: move with the arrow keys and press Enter, or press a number (1 = Install or update, 2 = Check status, ...).
+# In a small window, in a pipe, or with -Plain, it is a numbered list. To skip the menu, name what to do:
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/JJJEI/jjj-scan-bridge/main/install.ps1))) -Action status
 # -Action: install | status | start | stop | deps | deps-install | receipts | settings | logs | uninstall | menu
 # Any install option (-Version, -Sources, -NoNaps2, ...) without -Action installs at once, without the menu.
@@ -22,6 +23,7 @@ param(
   [string]$Action = '',         # menu | install | status | start | stop | deps | deps-install | receipts | settings | logs | uninstall
   [string]$SetupArgs = '',      # more flags for the setup program, for example: -Action settings -SetupArgs "--backup on --keep-days 30"
   [switch]$Yes,                 # -Action uninstall: do not ask
+  [switch]$Plain,               # the numbered menu, not the one with the arrow keys
   [string]$Version = '',        # install: a release, for example 0.4.1 (default: the latest release)
   [string]$Ref = '',            # install: a branch or tag of the repository, for example main: NO SHA-256 check (a test of a change)
   [string]$From = '',           # install: a zip file or a folder of the bridge on this PC: no download (offline PC, tests)
@@ -211,29 +213,138 @@ function Invoke-JJJAction([string]$Name) {
   }
 }
 
-function Show-JJJMenu {
-  $items = [ordered]@{
-    '1' = @('Install or update', 'install'); '2' = @('Check status', 'status'); '3' = @('Start the bridge', 'start')
-    '4' = @('Stop the bridge', 'stop'); '5' = @('Check dependencies (Node.js, NAPS2, the scanner)', 'deps')
-    '6' = @('Install or repair dependencies (portable NAPS2, receipt settings)', 'deps-install')
-    '7' = @('Receipt settings only', 'receipts'); '8' = @('Show or change the settings', 'settings')
-    '9' = @('Check logs', 'logs'); 'U' = @('Uninstall', 'uninstall')
-  }
-  $code = 0
+# ---- the menu ----
+$MENU = @(
+  [pscustomobject]@{ Key = '1'; Label = 'Install or update'; Action = 'install'; Hint = 'Download the latest release and install it. Keeps your settings.' }
+  [pscustomobject]@{ Key = '2'; Label = 'Check status'; Action = 'status'; Hint = 'Installed, on or off, sign-in start, Node.js, NAPS2, the scanners.' }
+  [pscustomobject]@{ Key = '3'; Label = 'Start the bridge'; Action = 'start'; Hint = 'Start the bridge without a window.' }
+  [pscustomobject]@{ Key = '4'; Label = 'Stop the bridge'; Action = 'stop'; Hint = 'Stop the bridge. It starts again at the next sign-in.' }
+  [pscustomobject]@{ Key = '5'; Label = 'Check dependencies'; Action = 'deps'; Hint = 'Look for Node.js, NAPS2 and the scanner. Changes nothing.' }
+  [pscustomobject]@{ Key = '6'; Label = 'Install or repair dependencies'; Action = 'deps-install'; Hint = 'Get the portable NAPS2 (SHA-256 checked); save receipt settings.' }
+  [pscustomobject]@{ Key = '7'; Label = 'Receipt settings only'; Action = 'receipts'; Hint = 'TWAIN for an Epson DS scanner, a receipt-long page, Auto-crop.' }
+  [pscustomobject]@{ Key = '8'; Label = 'Show or change the settings'; Action = 'settings'; Hint = 'Show the settings. Flags change them (-SetupArgs).' }
+  [pscustomobject]@{ Key = '9'; Label = 'Check logs'; Action = 'logs'; Hint = 'The last lines of the log of the bridge.' }
+  [pscustomobject]@{ Key = 'U'; Label = 'Uninstall'; Action = 'uninstall'; Hint = 'Remove the bridge from this PC. You can keep settings and logs.' }
+)
+
+# The installed version, and if the bridge answers: for the head of the menu. Never throws; takes 2 seconds at most.
+function Get-JJJState {
+  $home_ = Get-JJJHome
+  $version = ''; $port = 47826; $on = $false
+  $pkg = Join-Path $home_ 'app\package.json'
+  if (Test-Path $pkg) { try { $version = [string](Get-Content $pkg -Raw | ConvertFrom-Json).version } catch { } }
+  $cfg = Join-Path $home_ 'config.json'
+  if (Test-Path $cfg) { try { $c = ([IO.File]::ReadAllText($cfg)).TrimStart([char]0xFEFF) | ConvertFrom-Json; if ($c.port) { $port = [int]$c.port } } catch { } }
+  if ($version) { try { $h = Invoke-RestMethod -Uri "http://127.0.0.1:$port/health" -TimeoutSec 2 -UseBasicParsing; $on = ($h.name -eq 'JJJ Scan Bridge') } catch { } }
+  return [pscustomobject]@{ Version = $version; On = $on; Port = $port }
+}
+
+# The numbered menu: for a window that is too small, a pipe, or -Plain.
+function Show-JJJTextMenu {
   while ($true) {
     Write-Host ''
     Write-Host '  JJJ Scan Bridge' -ForegroundColor Cyan
     Write-Host '  ---------------'
-    foreach ($k in $items.Keys) { Write-Host ("   {0}   {1}" -f $k, $items[$k][0]) }
+    foreach ($m in $MENU) { Write-Host ("   {0}   {1}" -f $m.Key, $m.Label) }
     Write-Host '   0   Exit'
     Write-Host ''
     try { $pick = (Read-Host '  Type a number, then press Enter').Trim().ToUpper() } catch { break }
     if (-not $pick -or $pick -eq '0' -or $pick -eq 'Q') { break }
-    if (-not $items.Contains($pick)) { Say 'Choose a number from the list.'; continue }
-    $code = Invoke-JJJAction $items[$pick][1]
+    $hit = $MENU | Where-Object { $_.Key -eq $pick } | Select-Object -First 1
+    if (-not $hit) { Say 'Choose a number from the list.'; continue }
+    [void](Invoke-JJJAction $hit.Action)
     try { [void](Read-Host '  Press Enter to go back to the menu') } catch { break }
   }
-  return $code
+  return 0
+}
+
+# One key as a word: UP DOWN HOME END ENTER ESC, or the letter or digit in capitals. JJJ_TUI_KEYS (for example
+# "DOWN,ENTER,ESC") gives the keys without a keyboard: for tests. When the list is used up, the key is ESC.
+$script:JJJKeys = if ($env:JJJ_TUI_KEYS) { @($env:JJJ_TUI_KEYS -split ',' | ForEach-Object { $_.Trim().ToUpper() }) } else { $null }
+function Read-JJJKey {
+  if ($null -ne $script:JJJKeys) {
+    if ($script:JJJKeys.Count -eq 0) { return 'ESC' }
+    $k = $script:JJJKeys[0]; $script:JJJKeys = @($script:JJJKeys | Select-Object -Skip 1); return $k
+  }
+  $i = [Console]::ReadKey($true)
+  switch ($i.Key) {
+    'UpArrow' { return 'UP' } 'DownArrow' { return 'DOWN' } 'Home' { return 'HOME' } 'End' { return 'END' }
+    'Enter' { return 'ENTER' } 'Escape' { return 'ESC' }
+    default { return ("$($i.KeyChar)").ToUpper() }
+  }
+}
+
+# The menu with the arrow keys. ASCII only, so that every console font draws it.
+function Show-JJJTui {
+  $w = 72
+  $sel = 0; $done = $false
+  $state = Get-JJJState
+  $canPlace = -not [Console]::IsOutputRedirected # a pipe (a test) gets the lines one after the other
+  $row = {
+    param([string]$Text, [string]$Fg = 'Gray', [string]$Bg = '')
+    $p = @{ Object = $Text.PadRight($w).Substring(0, $w); ForegroundColor = $Fg }
+    if ($Bg) { $p.BackgroundColor = $Bg }
+    Write-Host @p
+  }
+  $frame = {
+    $rule = '+' + ('-' * ($w - 2)) + '+'
+    $boxed = { param([string]$Text) ('|  ' + $Text).PadRight($w - 1).Substring(0, $w - 1) + '|' }
+    & $row $rule 'DarkGray'
+    & $row (& $boxed 'JJJ Scan Bridge') 'Cyan'
+    $status = if (-not $state.Version) { 'Not installed on this PC' } elseif ($state.On) { "Installed $($state.Version)   Bridge: ON (port $($state.Port))" } else { "Installed $($state.Version)   Bridge: OFF" }
+    & $row (& $boxed $status) $(if (-not $state.Version) { 'Yellow' } elseif ($state.On) { 'Green' } else { 'Red' })
+    & $row $rule 'DarkGray'
+    for ($i = 0; $i -lt $MENU.Count; $i++) {
+      $m = $MENU[$i]
+      if ($i -eq $sel) { & $row ("  > {0}  {1}" -f $m.Key, $m.Label) 'Black' 'Cyan' } else { & $row ("    {0}  {1}" -f $m.Key, $m.Label) 'Gray' }
+    }
+    & $row ('    0  Exit') 'Gray'
+    & $row $rule 'DarkGray'
+    & $row (& $boxed $MENU[$sel].Hint) 'White'
+    & $row $rule 'DarkGray'
+    & $row '  Up/Down: move   Enter: select   1-9, U: jump to a choice   Esc: exit' 'DarkGray'
+  }
+  try {
+    if ($canPlace) { [Console]::CursorVisible = $false; Clear-Host }
+    while (-not $done) {
+      if ($canPlace) { [Console]::SetCursorPosition(0, 0) }
+      & $frame
+      $k = Read-JJJKey
+      $run = $null
+      switch -Regex ($k) {
+        '^UP$' { $sel = ($sel + $MENU.Count - 1) % $MENU.Count }
+        '^DOWN$' { $sel = ($sel + 1) % $MENU.Count }
+        '^HOME$' { $sel = 0 }
+        '^END$' { $sel = $MENU.Count - 1 }
+        '^(ESC|Q|0)$' { $done = $true }
+        '^ENTER$' { $run = $MENU[$sel] }
+        default { $hit = $MENU | Where-Object { $_.Key -eq $k } | Select-Object -First 1; if ($hit) { $sel = [array]::IndexOf($MENU, $hit); $run = $hit } }
+      }
+      if ($run) {
+        if ($canPlace) { [Console]::CursorVisible = $true; Clear-Host } else { Write-Host '' }
+        [void](Invoke-JJJAction $run.Action)
+        Write-Host ''
+        Write-Host '  Press any key to go back to the menu ...' -ForegroundColor DarkGray
+        [void](Read-JJJKey)
+        $state = Get-JJJState
+        if ($canPlace) { [Console]::CursorVisible = $false; Clear-Host }
+      }
+    }
+  }
+  finally { if ($canPlace) { [Console]::CursorVisible = $true } }
+  Write-Host ''
+  return 0
+}
+
+# The TUI needs a real console with room for it. -Plain (or JJJ_PLAIN=1) gives the numbered menu; JJJ_TUI=1 forces the TUI (tests).
+function Show-JJJMenu {
+  $tui = $false
+  if (-not $Plain -and $env:JJJ_PLAIN -ne '1') {
+    if ($env:JJJ_TUI -eq '1') { $tui = $true }
+    else { try { $tui = ($Host.Name -eq 'ConsoleHost' -and -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected -and $Host.UI.RawUI.WindowSize.Height -ge 26 -and $Host.UI.RawUI.WindowSize.Width -ge 76) } catch { $tui = $false } }
+  }
+  if ($tui) { return (Show-JJJTui) }
+  return (Show-JJJTextMenu)
 }
 
 # ---- what to do ----
